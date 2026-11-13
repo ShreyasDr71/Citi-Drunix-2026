@@ -1,0 +1,134 @@
+# Channel configuration for Capital Jaal.
+# Based on drunix-network/test-network/configtx/configtx.yaml at Drunix v1.0.0,
+# extended from 2 organisations and 1 orderer to 4 organisations and 3 Raft orderers.
+---
+Organizations:
+  - &OrdererOrg
+    Name: OrdererOrg
+    ID: OrdererMSP
+    MSPDir: ../organizations/ordererOrganizations/jaal.test/msp
+    Policies:
+      Readers: { Type: Signature, Rule: "OR('OrdererMSP.member')" }
+      Writers: { Type: Signature, Rule: "OR('OrdererMSP.member')" }
+      Admins:  { Type: Signature, Rule: "OR('OrdererMSP.admin')" }
+    OrdererEndpoints:
+      - orderer1.jaal.test:7050
+      - orderer2.jaal.test:7050
+      - orderer3.jaal.test:7050
+
+  - &BankA
+    Name: BankAMSP
+    ID: BankAMSP
+    MSPDir: ../organizations/peerOrganizations/banka.jaal.test/msp
+    Policies: &BankAPolicies
+      Readers:     { Type: Signature, Rule: "OR('BankAMSP.admin', 'BankAMSP.peer', 'BankAMSP.client')" }
+      Writers:     { Type: Signature, Rule: "OR('BankAMSP.admin', 'BankAMSP.client')" }
+      Admins:      { Type: Signature, Rule: "OR('BankAMSP.admin')" }
+      Endorsement: { Type: Signature, Rule: "OR('BankAMSP.peer')" }
+
+  - &BankB
+    Name: BankBMSP
+    ID: BankBMSP
+    MSPDir: ../organizations/peerOrganizations/bankb.jaal.test/msp
+    Policies:
+      Readers:     { Type: Signature, Rule: "OR('BankBMSP.admin', 'BankBMSP.peer', 'BankBMSP.client')" }
+      Writers:     { Type: Signature, Rule: "OR('BankBMSP.admin', 'BankBMSP.client')" }
+      Admins:      { Type: Signature, Rule: "OR('BankBMSP.admin')" }
+      Endorsement: { Type: Signature, Rule: "OR('BankBMSP.peer')" }
+
+  - &Trade
+    Name: TradeMSP
+    ID: TradeMSP
+    MSPDir: ../organizations/peerOrganizations/trade.jaal.test/msp
+    Policies:
+      Readers:     { Type: Signature, Rule: "OR('TradeMSP.admin', 'TradeMSP.peer', 'TradeMSP.client')" }
+      Writers:     { Type: Signature, Rule: "OR('TradeMSP.admin', 'TradeMSP.client')" }
+      Admins:      { Type: Signature, Rule: "OR('TradeMSP.admin')" }
+      Endorsement: { Type: Signature, Rule: "OR('TradeMSP.peer')" }
+
+  - &Network
+    Name: NetworkMSP
+    ID: NetworkMSP
+    MSPDir: ../organizations/peerOrganizations/network.jaal.test/msp
+    Policies:
+      Readers:     { Type: Signature, Rule: "OR('NetworkMSP.admin', 'NetworkMSP.peer', 'NetworkMSP.client')" }
+      Writers:     { Type: Signature, Rule: "OR('NetworkMSP.admin', 'NetworkMSP.client')" }
+      Admins:      { Type: Signature, Rule: "OR('NetworkMSP.admin')" }
+      Endorsement: { Type: Signature, Rule: "OR('NetworkMSP.peer')" }
+
+Capabilities:
+  Channel: &ChannelCapabilities
+    V2_0: true
+  Orderer: &OrdererCapabilities
+    V2_0: true
+  Application: &ApplicationCapabilities
+    V2_5: true
+
+Application: &ApplicationDefaults
+  Organizations:
+  Policies:
+    Readers:     { Type: ImplicitMeta, Rule: "ANY Readers" }
+    Writers:     { Type: ImplicitMeta, Rule: "ANY Writers" }
+    Admins:      { Type: ImplicitMeta, Rule: "MAJORITY Admins" }
+    # MAJORITY of 4 = 3: chaincode definitions need 3 of the 4 organisations.
+    LifecycleEndorsement: { Type: ImplicitMeta, Rule: "MAJORITY Endorsement" }
+    Endorsement:          { Type: ImplicitMeta, Rule: "MAJORITY Endorsement" }
+  Capabilities:
+    <<: *ApplicationCapabilities
+
+Orderer: &OrdererDefaults
+  Addresses:
+    - orderer1.jaal.test:7050
+    - orderer2.jaal.test:7050
+    - orderer3.jaal.test:7050
+  BatchTimeout: 500ms
+  BatchSize:
+    MaxMessageCount: 10
+    AbsoluteMaxBytes: 99 MB
+    PreferredMaxBytes: 512 KB
+  Organizations:
+  Policies:
+    Readers:         { Type: ImplicitMeta, Rule: "ANY Readers" }
+    Writers:         { Type: ImplicitMeta, Rule: "ANY Writers" }
+    Admins:          { Type: ImplicitMeta, Rule: "MAJORITY Admins" }
+    BlockValidation: { Type: ImplicitMeta, Rule: "ANY Writers" }
+
+Channel: &ChannelDefaults
+  Policies:
+    Readers: { Type: ImplicitMeta, Rule: "ANY Readers" }
+    Writers: { Type: ImplicitMeta, Rule: "ANY Writers" }
+    Admins:  { Type: ImplicitMeta, Rule: "MAJORITY Admins" }
+  Capabilities:
+    <<: *ChannelCapabilities
+
+Profiles:
+  JaalChannel:
+    <<: *ChannelDefaults
+    Orderer:
+      <<: *OrdererDefaults
+      OrdererType: etcdraft
+      EtcdRaft:
+        Consenters:
+          - Host: orderer1.jaal.test
+            Port: 7050
+            ClientTLSCert: ../organizations/ordererOrganizations/jaal.test/orderers/orderer1.jaal.test/tls/server.crt
+            ServerTLSCert: ../organizations/ordererOrganizations/jaal.test/orderers/orderer1.jaal.test/tls/server.crt
+          - Host: orderer2.jaal.test
+            Port: 7050
+            ClientTLSCert: ../organizations/ordererOrganizations/jaal.test/orderers/orderer2.jaal.test/tls/server.crt
+            ServerTLSCert: ../organizations/ordererOrganizations/jaal.test/orderers/orderer2.jaal.test/tls/server.crt
+          - Host: orderer3.jaal.test
+            Port: 7050
+            ClientTLSCert: ../organizations/ordererOrganizations/jaal.test/orderers/orderer3.jaal.test/tls/server.crt
+            ServerTLSCert: ../organizations/ordererOrganizations/jaal.test/orderers/orderer3.jaal.test/tls/server.crt
+      Organizations:
+        - *OrdererOrg
+      Capabilities: *OrdererCapabilities
+    Application:
+      <<: *ApplicationDefaults
+      Organizations:
+        - *BankA
+        - *BankB
+        - *Trade
+        - *Network
+      Capabilities: *ApplicationCapabilities

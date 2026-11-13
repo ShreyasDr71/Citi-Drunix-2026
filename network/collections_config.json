@@ -1,0 +1,26 @@
+[
+  {
+    "name": "bankATerms",
+    "policy": "OR('BankAMSP.member', 'TradeMSP.member')",
+    "requiredPeerCount": 0,
+    "maxPeerCount": 1,
+    "blockToLive": 0,
+    "memberOnlyRead": true,
+    "memberOnlyWrite": true,
+    "endorsementPolicy": {
+      "signaturePolicy": "OR('BankAMSP.peer', 'TradeMSP.peer')"
+    }
+  },
+  {
+    "name": "bankBTerms",
+    "policy": "OR('BankBMSP.member', 'TradeMSP.member')",
+    "requiredPeerCount": 0,
+    "maxPeerCount": 1,
+    "blockToLive": 0,
+    "memberOnlyRead": true,
+    "memberOnlyWrite": true,
+    "endorsementPolicy": {
+      "signaturePolicy": "OR('BankBMSP.peer', 'TradeMSP.peer')"
+    }
+  }
+]
