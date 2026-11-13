@@ -14,18 +14,26 @@ The only safeguard before money moves is the seller's declaration. Capital Jaal 
 
 ## Status
 
-Early skeleton. There are two Go modules:
+The network runs; the business chaincode, API and UI come next.
 
-- **`chaincode/rules`:** the core invariant (a capacity bucket that claims draw down), with tests.
+- **`docker-compose.yml`:** an unmodified Drunix v1.0.0 network with 29 containers:
+  - 3 Raft orderers;
+  - 4 organisations, each with a Lite Peer, a Committing Peer, 2 Validation Services, KeyDB and YugabyteDB.
+- **`chaincode/`:**
+  - `rules`: the core invariant;
+  - `ledger`: a guard that only JSON reaches Drunix's SQL state;
+  - `policy`: key-level policy building.
 - **`app/`:** an API that reports health.
+- **[`docs/DRUNIX-NOTES.md`](docs/DRUNIX-NOTES.md):** what we measured on Drunix, including memory.
 
-## Run the tests
+## Run it
 
 ```sh
-make test
+make up      # start the network (needs Docker; about 3.5 GiB of memory)
+make smoke   # prove it: 3-of-4 commits, policy rejection, private data, JSON guard
+make test    # unit tests (Go 1.24+)
+make reset   # wipe everything
 ```
-
-Or run `go test ./...` inside `chaincode/` and inside `app/`. This needs Go 1.24 or later.
 
 ## Licence
 

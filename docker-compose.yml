@@ -1,0 +1,626 @@
+# Capital Jaal: one-command Drunix network
+#
+#   docker compose up -d --build        start (first run builds the tools image)
+#   docker compose down                 stop, keep ledger and identities
+#   docker compose down -v              stop and wipe ledger, state and identities
+#
+# An unmodified Drunix v1.0.0 network: 3 Raft orderers and 4 organisations
+# (BankA, BankB, Trade, Network). Each organisation runs
+#   peer0  Lite Peer: endorsement, chaincode execution, gateway; no local ledger
+#   peer1  Committing Peer: block checks, MVCC, commit to YugabyteDB
+#   vscc1, vscc2  two stateless Validation Service instances behind one DNS name
+#          (vscc.<org>.jaal.test); the Committing Peer round-robins between them
+#   KeyDB  transient store for private data
+#   YugabyteDB  SQL world state
+# Node configuration mirrors npci/drunix drunix-network/test-network.
+# Nothing is published on the host.
+
+name: capitaljaal
+
+x-peer-common: &peer-common
+  FABRIC_LOGGING_SPEC: ${DRUNIX_LOG_LEVEL:-INFO}
+  FABRIC_CFG_PATH: /network/peercfg
+  CORE_PEER_TLS_ENABLED: "true"
+  CORE_PEER_PROFILE_ENABLED: "false"
+  CORE_METRICS_PROVIDER: prometheus
+  CORE_CHAINCODE_EXECUTETIMEOUT: 300s
+  CORE_PEER_GOSSIP_ORGLEADER: "true"
+  CORE_PEER_GOSSIP_STATE_ENABLED: "false"
+  CORE_PEER_GOSSIP_USELEADERELECTION: "false"
+  CORE_PEER_DELIVERYCLIENT_BLOCKGOSSIPENABLED: "false"
+  CORE_PEER_KVSTORE_ENABLED: "true"
+  CORE_PEER_KVSTORE_PASSWORD: ""
+  CORE_PEER_KVSTORE_POOLFIFO: "true"
+  CORE_PEER_KVSTORE_POOLSIZE: "30"
+  CORE_PEER_KVSTORE_MINIDLECONNS: "30"
+  CORE_PEER_KVSTORE_MAXACTIVECONNS: "30"
+  CORE_PEER_KVSTORE_CONNMAXIDLETIME: 10m
+  CORE_PEER_KVSTORE_DB: "0"
+  CORE_LEDGER_STATE_STATEDATABASE: sqldb
+  CORE_LEDGER_STATE_SQLDBCONFIG_PORT: "5433"
+  CORE_LEDGER_STATE_SQLDBCONFIG_DBNAME: yugabyte
+  CORE_LEDGER_STATE_SQLDBCONFIG_USER: yugabyte
+  CORE_LEDGER_STATE_SQLDBCONFIG_PASSWORD: yugabyte
+  CORE_LEDGER_STATE_SQLDBCONFIG_SSLMODE: disable
+  CORE_LEDGER_STATE_SQLDBCONFIG_PREPARESTATEMENT: "true"
+  CORE_LEDGER_STATE_SQLDBCONFIG_BATCHSIZE: "100"
+  CORE_LEDGER_STATE_SQLDBCONFIG_MAXIDLECONNS: "20"
+  CORE_LEDGER_STATE_SQLDBCONFIG_MAXOPENCONNS: "20"
+  CORE_LEDGER_STATE_SQLDBCONFIG_CONNMAXLIFETIME: 60m
+  CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG: '{"peername":"peer"}'
+
+x-network-ro: &network-ro
+  type: volume
+  source: network
+  target: /network
+  read_only: true
+
+x-yugabyte: &yugabyte
+  image: yugabytedb/yugabyte:2025.2.0.0-b131
+  healthcheck:
+    test: ["CMD-SHELL", "bin/ysqlsh -h $$(hostname) -U yugabyte -tAc 'select 1' >/dev/null 2>&1"]
+    interval: 10s
+    timeout: 8s
+    retries: 60
+    start_period: 60s
+  restart: unless-stopped
+
+x-keydb: &keydb
+  image: eqalpha/keydb:x86_64_v6.3.4
+  command: ["keydb-server", "/etc/keydb/keydb.conf"]
+  healthcheck:
+    test: ["CMD", "keydb-cli", "ping"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+  restart: unless-stopped
+
+x-peer-health: &peer-health
+  test: ["CMD-SHELL", "bash -c ': </dev/tcp/127.0.0.1/$${CORE_PEER_LISTENADDRESS##*:}'"]
+  interval: 5s
+  timeout: 4s
+  retries: 60
+  start_period: 10s
+
+# Lite Peer: endorsement, chaincode execution, gateway.
+x-lite: &lite
+  image: npcioss/drunix-peer:1.0.0
+  command: peer node start
+  working_dir: /root
+  healthcheck: *peer-health
+  restart: unless-stopped
+
+# Committing Peer: block validation, MVCC, commit to YugabyteDB.
+x-committing: &committing
+  image: npcioss/drunix-peer:1.0.0
+  command: peer node start
+  working_dir: /root
+  healthcheck: *peer-health
+  restart: unless-stopped
+
+# Validation Service: stateless endorsement-policy validation, using the
+# Committing Peer's identity (as upstream does).
+x-vscc: &vscc
+  image: npcioss/drunix-vscc:1.0.0
+  command: vscc node start
+  working_dir: /root
+  volumes: [ *network-ro ]
+  restart: unless-stopped
+
+x-orderer: &orderer
+  image: npcioss/drunix-orderer:1.0.0
+  command: orderer
+  working_dir: /root
+  restart: unless-stopped
+  depends_on: { network-init: { condition: service_completed_successfully } }
+
+x-orderer-env: &orderer-env
+  ORDERER_SNAPSHOTINTERVAL: '"16777216"'
+  ORDERER_CONSENSUS_WALDIR: /tmp/drunix-sharding/data_store/orderer/etcdraft/wal
+  ORDERER_CONSENSUS_SNAPDIR: /tmp/drunix-sharding/data_store/orderer/etcdraft/snapshot
+  ORDERER_GENERAL_MVCCENABLED: "false"
+  ORDERER_FILELEDGER_KVSTORE: '"/tmp/drunix-sharding/dev_setup/data_store/orderer/kvstore"'
+  ORDERER_FILELEDGER_LOCATION: '"/tmp/drunix-sharding/dev_setup/data_store/orderer/blocks"'
+  ORDERER_FILELEDGER_KVSTORECACHESIZE: "2147483"
+  ORDERER_FILELEDGER_ORGBLOCKCACHESIZE: "107374"
+  ORDERER_GENERAL_MAXBATCHSIZE: "5000"
+  ORDERER_GENERAL_BLOCKCUTTIME: ${DRUNIX_BLOCK_CUT_SECONDS:-0.5}
+  FABRIC_LOGGING_SPEC: ${DRUNIX_LOG_LEVEL:-INFO}
+  ORDERER_GENERAL_LISTENADDRESS: 0.0.0.0
+  ORDERER_GENERAL_LISTENPORT: "7050"
+  ORDERER_GENERAL_LOCALMSPID: OrdererMSP
+  ORDERER_GENERAL_TLS_ENABLED: "true"
+  ORDERER_GENERAL_BOOTSTRAPMETHOD: none
+  ORDERER_CHANNELPARTICIPATION_ENABLED: "true"
+  ORDERER_ADMIN_TLS_ENABLED: "true"
+  ORDERER_ADMIN_LISTENADDRESS: 0.0.0.0:7053
+  ORDERER_OPERATIONS_LISTENADDRESS: 0.0.0.0:9443
+  ORDERER_METRICS_PROVIDER: prometheus
+  # Every orderer's TLS certificate is signed by the orderer org's TLS CA.
+  ORDERER_GENERAL_TLS_ROOTCAS: "[/network/organizations/ordererOrganizations/jaal.test/tlsca/tlsca.jaal.test-cert.pem]"
+  ORDERER_GENERAL_CLUSTER_ROOTCAS: "[/network/organizations/ordererOrganizations/jaal.test/tlsca/tlsca.jaal.test-cert.pem]"
+  ORDERER_ADMIN_TLS_ROOTCAS: "[/network/organizations/ordererOrganizations/jaal.test/tlsca/tlsca.jaal.test-cert.pem]"
+  ORDERER_ADMIN_TLS_CLIENTROOTCAS: "[/network/organizations/ordererOrganizations/jaal.test/tlsca/tlsca.jaal.test-cert.pem]"
+
+services:
+  # ================================================================ one-shot setup
+  network-init:
+    build: { context: ., dockerfile: network/Dockerfile, target: tools }
+    image: capitaljaal/drunix-tools:1.0.0
+    command: ["crypto"]
+    volumes: [ "network:/network" ]
+
+  network-setup:
+    image: capitaljaal/drunix-tools:1.0.0
+    pull_policy: never   # built by network-init
+    command: ["network"]
+    volumes: [ "network:/network" ]
+    depends_on:
+      network-init: { condition: service_completed_successfully }
+      orderer1.jaal.test: { condition: service_started }
+      orderer2.jaal.test: { condition: service_started }
+      orderer3.jaal.test: { condition: service_started }
+      peer0.banka.jaal.test: { condition: service_healthy }
+      peer1.banka.jaal.test: { condition: service_healthy }
+      peer0.bankb.jaal.test: { condition: service_healthy }
+      peer1.bankb.jaal.test: { condition: service_healthy }
+      peer0.trade.jaal.test: { condition: service_healthy }
+      peer1.trade.jaal.test: { condition: service_healthy }
+      peer0.network.jaal.test: { condition: service_healthy }
+      peer1.network.jaal.test: { condition: service_healthy }
+
+  # ================================================================ ordering service (Raft, 3 nodes)
+  orderer1.jaal.test:
+    <<: *orderer
+    environment:
+      <<: *orderer-env
+      ORDERER_GENERAL_LOCALMSPDIR: /network/organizations/ordererOrganizations/jaal.test/orderers/orderer1.jaal.test/msp
+      ORDERER_GENERAL_TLS_PRIVATEKEY: &o1key /network/organizations/ordererOrganizations/jaal.test/orderers/orderer1.jaal.test/tls/server.key
+      ORDERER_GENERAL_TLS_CERTIFICATE: &o1crt /network/organizations/ordererOrganizations/jaal.test/orderers/orderer1.jaal.test/tls/server.crt
+      ORDERER_GENERAL_CLUSTER_CLIENTCERTIFICATE: *o1crt
+      ORDERER_GENERAL_CLUSTER_CLIENTPRIVATEKEY: *o1key
+      ORDERER_ADMIN_TLS_CERTIFICATE: *o1crt
+      ORDERER_ADMIN_TLS_PRIVATEKEY: *o1key
+    # Upstream quotes some ledger paths, which makes them relative to /root;
+    # both locations are persisted so down/up keeps the chain.
+    volumes: [ *network-ro, "orderer1:/tmp/drunix-sharding", "orderer1-root:/root", "orderer1-prod:/var/hyperledger/production" ]
+
+  orderer2.jaal.test:
+    <<: *orderer
+    environment:
+      <<: *orderer-env
+      ORDERER_GENERAL_LOCALMSPDIR: /network/organizations/ordererOrganizations/jaal.test/orderers/orderer2.jaal.test/msp
+      ORDERER_GENERAL_TLS_PRIVATEKEY: &o2key /network/organizations/ordererOrganizations/jaal.test/orderers/orderer2.jaal.test/tls/server.key
+      ORDERER_GENERAL_TLS_CERTIFICATE: &o2crt /network/organizations/ordererOrganizations/jaal.test/orderers/orderer2.jaal.test/tls/server.crt
+      ORDERER_GENERAL_CLUSTER_CLIENTCERTIFICATE: *o2crt
+      ORDERER_GENERAL_CLUSTER_CLIENTPRIVATEKEY: *o2key
+      ORDERER_ADMIN_TLS_CERTIFICATE: *o2crt
+      ORDERER_ADMIN_TLS_PRIVATEKEY: *o2key
+    volumes: [ *network-ro, "orderer2:/tmp/drunix-sharding", "orderer2-root:/root", "orderer2-prod:/var/hyperledger/production" ]
+
+  orderer3.jaal.test:
+    <<: *orderer
+    environment:
+      <<: *orderer-env
+      ORDERER_GENERAL_LOCALMSPDIR: /network/organizations/ordererOrganizations/jaal.test/orderers/orderer3.jaal.test/msp
+      ORDERER_GENERAL_TLS_PRIVATEKEY: &o3key /network/organizations/ordererOrganizations/jaal.test/orderers/orderer3.jaal.test/tls/server.key
+      ORDERER_GENERAL_TLS_CERTIFICATE: &o3crt /network/organizations/ordererOrganizations/jaal.test/orderers/orderer3.jaal.test/tls/server.crt
+      ORDERER_GENERAL_CLUSTER_CLIENTCERTIFICATE: *o3crt
+      ORDERER_GENERAL_CLUSTER_CLIENTPRIVATEKEY: *o3key
+      ORDERER_ADMIN_TLS_CERTIFICATE: *o3crt
+      ORDERER_ADMIN_TLS_PRIVATEKEY: *o3key
+    volumes: [ *network-ro, "orderer3:/tmp/drunix-sharding", "orderer3-root:/root", "orderer3-prod:/var/hyperledger/production" ]
+
+  # ================================================================ BankA (BankAMSP)
+  # yugabyted persists its advertise address; a stable hostname keeps it
+  # resolvable when the container is re-created.
+  yugabyte-banka:
+    <<: *yugabyte
+    hostname: yugabyte-banka
+    command: ["bin/yugabyted", "start", "--background=false", "--advertise_address=yugabyte-banka"]
+    volumes: [ "yugabyte-banka:/root/var" ]
+  keydb-banka: { <<: *keydb, volumes: [ "keydb-banka:/data" ] }
+
+  peer0.banka.jaal.test:
+    <<: *lite
+    environment:
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: BankAMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-banka:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-banka:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-banka
+      CORE_PEER_ID: peer0.banka.jaal.test
+      CORE_PEER_ADDRESS: peer0.banka.jaal.test:7051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7051
+      CORE_PEER_CHAINCODEADDRESS: peer0.banka.jaal.test:7052
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:7052
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.banka.jaal.test:7051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.banka.jaal.test:7051
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer0.banka.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer0.banka.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer0.banka.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer0.banka.jaal.test/tls/ca.crt
+      CORE_OPERATIONS_LISTENADDRESS: 0.0.0.0:9444
+      CORE_PEER_LITEPEER_ENABLED: "true"
+      CORE_PEER_COMMITTINGPEER_ID: peer1.banka.jaal.test
+      CORE_PEER_COMMITTINGPEER_ENDPOINT: dns:///peer1.banka.jaal.test:7061
+      CORE_PEER_COMMITTINGPEER_TLSCERTPATH: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer1.banka.jaal.test/tls/ca.crt
+      CORE_PEER_COMMITTINGPEER_FORWARDCOMMITSTATUSREQUESTS_ENABLED: "true"
+    volumes: [ *network-ro, "lp-banka:/var/hyperledger/production" ]
+    depends_on: &banka-deps
+      network-init: { condition: service_completed_successfully }
+      yugabyte-banka: { condition: service_healthy }
+      keydb-banka: { condition: service_healthy }
+
+  peer1.banka.jaal.test:
+    <<: *committing
+    environment:
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: BankAMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-banka:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-banka:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-banka
+      CORE_PEER_ID: peer1.banka.jaal.test
+      CORE_PEER_ADDRESS: peer1.banka.jaal.test:7061
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7061
+      CORE_PEER_CHAINCODEADDRESS: peer1.banka.jaal.test:7062
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:7062
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer1.banka.jaal.test:7061
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer1.banka.jaal.test:7061
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer1.banka.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer1.banka.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer1.banka.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer1.banka.jaal.test/tls/ca.crt
+      CORE_OPERATIONS_LISTENADDRESS: 0.0.0.0:9444
+      CORE_PEER_VSCCSERVICE_ENABLED: "true"
+      CORE_PEER_VSCCSERVICE_TLS_ENABLED: "true"
+      CORE_PEER_VSCCSERVICE_INGRESSENDPOINT: peer1.banka.jaal.test
+      CORE_PEER_VSCCSERVICE_ENDPOINT: dns:///vscc.banka.jaal.test:7071
+      CORE_PEER_VSCCSERVICE_BATCHSIZE: "10"
+    volumes: [ *network-ro, "cp-banka:/var/hyperledger/production" ]
+    depends_on: *banka-deps
+
+  vscc1-banka:
+    <<: *vscc
+    environment: &banka-vscc
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: BankAMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-banka:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-banka:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-banka
+      CORE_PEER_ID: peer1.banka.jaal.test
+      CORE_PEER_ADDRESS: vscc.banka.jaal.test:7071
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7071
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer1.banka.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer1.banka.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer1.banka.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/banka.jaal.test/peers/peer1.banka.jaal.test/tls/ca.crt
+      CORE_PEER_VSCCSERVER_CONFIGTXCHANNELNAME: '"config-tx-channel"'
+      CORE_PEER_VSCCSERVER_CONFIGTXCHANNELTIMEOUT: '"6s"'
+      CORE_PEER_VALIDATORPOOLSIZE: "32"
+    networks: { default: { aliases: [ vscc.banka.jaal.test ] } }
+    depends_on: *banka-deps
+  vscc2-banka:
+    <<: *vscc
+    environment: *banka-vscc
+    networks: { default: { aliases: [ vscc.banka.jaal.test ] } }
+    depends_on: *banka-deps
+
+  # ================================================================ BankB (BankBMSP)
+  yugabyte-bankb:
+    <<: *yugabyte
+    hostname: yugabyte-bankb
+    command: ["bin/yugabyted", "start", "--background=false", "--advertise_address=yugabyte-bankb"]
+    volumes: [ "yugabyte-bankb:/root/var" ]
+  keydb-bankb: { <<: *keydb, volumes: [ "keydb-bankb:/data" ] }
+
+  peer0.bankb.jaal.test:
+    <<: *lite
+    environment:
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: BankBMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-bankb:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-bankb:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-bankb
+      CORE_PEER_ID: peer0.bankb.jaal.test
+      CORE_PEER_ADDRESS: peer0.bankb.jaal.test:7051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7051
+      CORE_PEER_CHAINCODEADDRESS: peer0.bankb.jaal.test:7052
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:7052
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.bankb.jaal.test:7051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.bankb.jaal.test:7051
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer0.bankb.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer0.bankb.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer0.bankb.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer0.bankb.jaal.test/tls/ca.crt
+      CORE_OPERATIONS_LISTENADDRESS: 0.0.0.0:9444
+      CORE_PEER_LITEPEER_ENABLED: "true"
+      CORE_PEER_COMMITTINGPEER_ID: peer1.bankb.jaal.test
+      CORE_PEER_COMMITTINGPEER_ENDPOINT: dns:///peer1.bankb.jaal.test:7061
+      CORE_PEER_COMMITTINGPEER_TLSCERTPATH: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer1.bankb.jaal.test/tls/ca.crt
+      CORE_PEER_COMMITTINGPEER_FORWARDCOMMITSTATUSREQUESTS_ENABLED: "true"
+    volumes: [ *network-ro, "lp-bankb:/var/hyperledger/production" ]
+    depends_on: &bankb-deps
+      network-init: { condition: service_completed_successfully }
+      yugabyte-bankb: { condition: service_healthy }
+      keydb-bankb: { condition: service_healthy }
+
+  peer1.bankb.jaal.test:
+    <<: *committing
+    environment:
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: BankBMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-bankb:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-bankb:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-bankb
+      CORE_PEER_ID: peer1.bankb.jaal.test
+      CORE_PEER_ADDRESS: peer1.bankb.jaal.test:7061
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7061
+      CORE_PEER_CHAINCODEADDRESS: peer1.bankb.jaal.test:7062
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:7062
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer1.bankb.jaal.test:7061
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer1.bankb.jaal.test:7061
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer1.bankb.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer1.bankb.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer1.bankb.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer1.bankb.jaal.test/tls/ca.crt
+      CORE_OPERATIONS_LISTENADDRESS: 0.0.0.0:9444
+      CORE_PEER_VSCCSERVICE_ENABLED: "true"
+      CORE_PEER_VSCCSERVICE_TLS_ENABLED: "true"
+      CORE_PEER_VSCCSERVICE_INGRESSENDPOINT: peer1.bankb.jaal.test
+      CORE_PEER_VSCCSERVICE_ENDPOINT: dns:///vscc.bankb.jaal.test:7071
+      CORE_PEER_VSCCSERVICE_BATCHSIZE: "10"
+    volumes: [ *network-ro, "cp-bankb:/var/hyperledger/production" ]
+    depends_on: *bankb-deps
+
+  vscc1-bankb:
+    <<: *vscc
+    environment: &bankb-vscc
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: BankBMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-bankb:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-bankb:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-bankb
+      CORE_PEER_ID: peer1.bankb.jaal.test
+      CORE_PEER_ADDRESS: vscc.bankb.jaal.test:7071
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7071
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer1.bankb.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer1.bankb.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer1.bankb.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/bankb.jaal.test/peers/peer1.bankb.jaal.test/tls/ca.crt
+      CORE_PEER_VSCCSERVER_CONFIGTXCHANNELNAME: '"config-tx-channel"'
+      CORE_PEER_VSCCSERVER_CONFIGTXCHANNELTIMEOUT: '"6s"'
+      CORE_PEER_VALIDATORPOOLSIZE: "32"
+    networks: { default: { aliases: [ vscc.bankb.jaal.test ] } }
+    depends_on: *bankb-deps
+  vscc2-bankb:
+    <<: *vscc
+    environment: *bankb-vscc
+    networks: { default: { aliases: [ vscc.bankb.jaal.test ] } }
+    depends_on: *bankb-deps
+
+  # ================================================================ Trade (TradeMSP)
+  yugabyte-trade:
+    <<: *yugabyte
+    hostname: yugabyte-trade
+    command: ["bin/yugabyted", "start", "--background=false", "--advertise_address=yugabyte-trade"]
+    volumes: [ "yugabyte-trade:/root/var" ]
+  keydb-trade: { <<: *keydb, volumes: [ "keydb-trade:/data" ] }
+
+  peer0.trade.jaal.test:
+    <<: *lite
+    environment:
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: TradeMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-trade:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-trade:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-trade
+      CORE_PEER_ID: peer0.trade.jaal.test
+      CORE_PEER_ADDRESS: peer0.trade.jaal.test:7051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7051
+      CORE_PEER_CHAINCODEADDRESS: peer0.trade.jaal.test:7052
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:7052
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.trade.jaal.test:7051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.trade.jaal.test:7051
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer0.trade.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer0.trade.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer0.trade.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer0.trade.jaal.test/tls/ca.crt
+      CORE_OPERATIONS_LISTENADDRESS: 0.0.0.0:9444
+      CORE_PEER_LITEPEER_ENABLED: "true"
+      CORE_PEER_COMMITTINGPEER_ID: peer1.trade.jaal.test
+      CORE_PEER_COMMITTINGPEER_ENDPOINT: dns:///peer1.trade.jaal.test:7061
+      CORE_PEER_COMMITTINGPEER_TLSCERTPATH: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer1.trade.jaal.test/tls/ca.crt
+      CORE_PEER_COMMITTINGPEER_FORWARDCOMMITSTATUSREQUESTS_ENABLED: "true"
+    volumes: [ *network-ro, "lp-trade:/var/hyperledger/production" ]
+    depends_on: &trade-deps
+      network-init: { condition: service_completed_successfully }
+      yugabyte-trade: { condition: service_healthy }
+      keydb-trade: { condition: service_healthy }
+
+  peer1.trade.jaal.test:
+    <<: *committing
+    environment:
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: TradeMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-trade:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-trade:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-trade
+      CORE_PEER_ID: peer1.trade.jaal.test
+      CORE_PEER_ADDRESS: peer1.trade.jaal.test:7061
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7061
+      CORE_PEER_CHAINCODEADDRESS: peer1.trade.jaal.test:7062
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:7062
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer1.trade.jaal.test:7061
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer1.trade.jaal.test:7061
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer1.trade.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer1.trade.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer1.trade.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer1.trade.jaal.test/tls/ca.crt
+      CORE_OPERATIONS_LISTENADDRESS: 0.0.0.0:9444
+      CORE_PEER_VSCCSERVICE_ENABLED: "true"
+      CORE_PEER_VSCCSERVICE_TLS_ENABLED: "true"
+      CORE_PEER_VSCCSERVICE_INGRESSENDPOINT: peer1.trade.jaal.test
+      CORE_PEER_VSCCSERVICE_ENDPOINT: dns:///vscc.trade.jaal.test:7071
+      CORE_PEER_VSCCSERVICE_BATCHSIZE: "10"
+    volumes: [ *network-ro, "cp-trade:/var/hyperledger/production" ]
+    depends_on: *trade-deps
+
+  vscc1-trade:
+    <<: *vscc
+    environment: &trade-vscc
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: TradeMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-trade:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-trade:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-trade
+      CORE_PEER_ID: peer1.trade.jaal.test
+      CORE_PEER_ADDRESS: vscc.trade.jaal.test:7071
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7071
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer1.trade.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer1.trade.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer1.trade.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/trade.jaal.test/peers/peer1.trade.jaal.test/tls/ca.crt
+      CORE_PEER_VSCCSERVER_CONFIGTXCHANNELNAME: '"config-tx-channel"'
+      CORE_PEER_VSCCSERVER_CONFIGTXCHANNELTIMEOUT: '"6s"'
+      CORE_PEER_VALIDATORPOOLSIZE: "32"
+    networks: { default: { aliases: [ vscc.trade.jaal.test ] } }
+    depends_on: *trade-deps
+  vscc2-trade:
+    <<: *vscc
+    environment: *trade-vscc
+    networks: { default: { aliases: [ vscc.trade.jaal.test ] } }
+    depends_on: *trade-deps
+
+  # ================================================================ Network (NetworkMSP)
+  yugabyte-network:
+    <<: *yugabyte
+    hostname: yugabyte-network
+    command: ["bin/yugabyted", "start", "--background=false", "--advertise_address=yugabyte-network"]
+    volumes: [ "yugabyte-network:/root/var" ]
+  keydb-network: { <<: *keydb, volumes: [ "keydb-network:/data" ] }
+
+  peer0.network.jaal.test:
+    <<: *lite
+    environment:
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: NetworkMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-network:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-network:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-network
+      CORE_PEER_ID: peer0.network.jaal.test
+      CORE_PEER_ADDRESS: peer0.network.jaal.test:7051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7051
+      CORE_PEER_CHAINCODEADDRESS: peer0.network.jaal.test:7052
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:7052
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.network.jaal.test:7051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.network.jaal.test:7051
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/network.jaal.test/peers/peer0.network.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/network.jaal.test/peers/peer0.network.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/network.jaal.test/peers/peer0.network.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/network.jaal.test/peers/peer0.network.jaal.test/tls/ca.crt
+      CORE_OPERATIONS_LISTENADDRESS: 0.0.0.0:9444
+      CORE_PEER_LITEPEER_ENABLED: "true"
+      CORE_PEER_COMMITTINGPEER_ID: peer1.network.jaal.test
+      CORE_PEER_COMMITTINGPEER_ENDPOINT: dns:///peer1.network.jaal.test:7061
+      CORE_PEER_COMMITTINGPEER_TLSCERTPATH: /network/organizations/peerOrganizations/network.jaal.test/peers/peer1.network.jaal.test/tls/ca.crt
+      CORE_PEER_COMMITTINGPEER_FORWARDCOMMITSTATUSREQUESTS_ENABLED: "true"
+    volumes: [ *network-ro, "lp-network:/var/hyperledger/production" ]
+    depends_on: &network-deps
+      network-init: { condition: service_completed_successfully }
+      yugabyte-network: { condition: service_healthy }
+      keydb-network: { condition: service_healthy }
+
+  peer1.network.jaal.test:
+    <<: *committing
+    environment:
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: NetworkMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-network:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-network:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-network
+      CORE_PEER_ID: peer1.network.jaal.test
+      CORE_PEER_ADDRESS: peer1.network.jaal.test:7061
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7061
+      CORE_PEER_CHAINCODEADDRESS: peer1.network.jaal.test:7062
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:7062
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer1.network.jaal.test:7061
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer1.network.jaal.test:7061
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/network.jaal.test/peers/peer1.network.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/network.jaal.test/peers/peer1.network.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/network.jaal.test/peers/peer1.network.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/network.jaal.test/peers/peer1.network.jaal.test/tls/ca.crt
+      CORE_OPERATIONS_LISTENADDRESS: 0.0.0.0:9444
+      CORE_PEER_VSCCSERVICE_ENABLED: "true"
+      CORE_PEER_VSCCSERVICE_TLS_ENABLED: "true"
+      CORE_PEER_VSCCSERVICE_INGRESSENDPOINT: peer1.network.jaal.test
+      CORE_PEER_VSCCSERVICE_ENDPOINT: dns:///vscc.network.jaal.test:7071
+      CORE_PEER_VSCCSERVICE_BATCHSIZE: "10"
+    volumes: [ *network-ro, "cp-network:/var/hyperledger/production" ]
+    depends_on: *network-deps
+
+  vscc1-network:
+    <<: *vscc
+    environment: &network-vscc
+      <<: *peer-common
+      CORE_PEER_LOCALMSPID: NetworkMSP
+      CORE_PEER_KVSTORE_ADDRESS: keydb-network:6379
+      CORE_PEER_KVSTORE_REPLICAADDRESS: keydb-network:6379
+      CORE_LEDGER_STATE_SQLDBCONFIG_ADDRESS: yugabyte-network
+      CORE_PEER_ID: peer1.network.jaal.test
+      CORE_PEER_ADDRESS: vscc.network.jaal.test:7071
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7071
+      CORE_PEER_MSPCONFIGPATH: /network/organizations/peerOrganizations/network.jaal.test/peers/peer1.network.jaal.test/msp
+      CORE_PEER_TLS_CERT_FILE: /network/organizations/peerOrganizations/network.jaal.test/peers/peer1.network.jaal.test/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /network/organizations/peerOrganizations/network.jaal.test/peers/peer1.network.jaal.test/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /network/organizations/peerOrganizations/network.jaal.test/peers/peer1.network.jaal.test/tls/ca.crt
+      CORE_PEER_VSCCSERVER_CONFIGTXCHANNELNAME: '"config-tx-channel"'
+      CORE_PEER_VSCCSERVER_CONFIGTXCHANNELTIMEOUT: '"6s"'
+      CORE_PEER_VALIDATORPOOLSIZE: "32"
+    networks: { default: { aliases: [ vscc.network.jaal.test ] } }
+    depends_on: *network-deps
+  vscc2-network:
+    <<: *vscc
+    environment: *network-vscc
+    networks: { default: { aliases: [ vscc.network.jaal.test ] } }
+    depends_on: *network-deps
+
+  # ================================================================ Capital Jaal
+  jaal-cc:   # chaincode as a service; every org's Lite Peer dials it
+    build: ./chaincode
+    image: capitaljaal/chaincode:dev
+    environment:
+      CHAINCODE_SERVER_ADDRESS: 0.0.0.0:9999
+    volumes: [ *network-ro ]
+    read_only: true
+    security_opt: [ "no-new-privileges:true" ]
+    depends_on: { network-init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+volumes:
+  network:
+  orderer1:
+  orderer1-root:
+  orderer1-prod:
+  orderer2:
+  orderer2-root:
+  orderer2-prod:
+  orderer3:
+  orderer3-root:
+  orderer3-prod:
+  yugabyte-banka:
+  keydb-banka:
+  lp-banka:
+  cp-banka:
+  yugabyte-bankb:
+  keydb-bankb:
+  lp-bankb:
+  cp-bankb:
+  yugabyte-trade:
+  keydb-trade:
+  lp-trade:
+  cp-trade:
+  yugabyte-network:
+  keydb-network:
+  lp-network:
+  cp-network:
