@@ -1,0 +1,42 @@
+# Planning material (kept local, never committed)
+actionplan.md
+PROBLEMS-SOLVED.md
+judgesmightask.md
+planning/
+*.png
+*.lucid
+
+# Assistant / agent tooling files
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.mcp.json
+.superpowers/
+docs/superpowers/
+
+# Build output
+bin/
+dist/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Web
+node_modules/
+web/dist/
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+network/crypto/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
