@@ -21,6 +21,9 @@ The network runs; the business chaincode, API and UI come next.
   - 4 organisations, each with a Lite Peer, a Committing Peer, 2 Validation Services, KeyDB and YugabyteDB.
 - **`chaincode/`:**
   - `rules`: the core invariant;
+  - `model`: one data model under every claim type (financing, pledge, hedge, guarantee cover);
+  - `codes`: every rejection code, each with a plain-language reason;
+  - `memledger`: an in-memory ledger with Drunix's commit behaviour (MVCC conflicts, no read-your-writes, JSON-only state, private collections) for unit tests;
   - `ledger`: a guard that only JSON reaches Drunix's SQL state;
   - `policy`: key-level policy building.
 - **`app/`:** an API that reports health.

@@ -9,12 +9,12 @@ package ledger
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
+
+	"capitaljaal/chaincode/codes"
 )
 
 // ErrNotJSON is returned when a value would poison the Drunix SQL state DB.
-var ErrNotJSON = errors.New("STATE_VALUE_NOT_JSON")
+var ErrNotJSON = codes.Of(codes.StateNotJSON)
 
 // StateWriter is the subset of the chaincode stub used for public writes.
 type StateWriter interface {
@@ -30,7 +30,7 @@ type PrivateWriter interface {
 func PutJSON(s StateWriter, key string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNotJSON, err)
+		return codes.New(codes.StateNotJSON, "%v", err)
 	}
 	return s.PutState(key, b)
 }

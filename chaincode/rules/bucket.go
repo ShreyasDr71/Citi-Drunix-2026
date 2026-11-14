@@ -4,12 +4,13 @@
 // Amounts are integer minor units (paise for INR, cents for USD).
 package rules
 
-import "errors"
+import "capitaljaal/chaincode/codes"
 
+// Sentinels for errors.Is; callers usually map them to a claim-specific code.
 var (
-	ErrInvalidAmount         = errors.New("INVALID_AMOUNT")
-	ErrInsufficientAvailable = errors.New("INSUFFICIENT_AVAILABLE")
-	ErrExceedsClaimed        = errors.New("EXCEEDS_CLAIMED")
+	ErrInvalidAmount         = codes.Of(codes.InvalidAmount)
+	ErrInsufficientAvailable = codes.Of(codes.InsufficientAvailable)
+	ErrExceedsClaimed        = codes.Of(codes.ExceedsClaimed)
 )
 
 // Bucket is a capacity that claims draw down: an invoice's eligible value,
