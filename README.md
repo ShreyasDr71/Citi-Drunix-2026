@@ -20,6 +20,7 @@ The network runs; the business chaincode, API and UI come next.
   - 3 Raft orderers;
   - 4 organisations, each with a Lite Peer, a Committing Peer, 2 Validation Services, KeyDB and YugabyteDB.
 - **`chaincode/`:**
+  - `contract`: the business chaincode so far: participants and roles bound to organisations, the invoice lifecycle, the MSME's purpose-bound consent, financing reservations (expiry, limits, partial commit), reduction, release and transfer by the holder only, private loan terms, and an audit event on every write;
   - `rules`: the core invariant;
   - `model`: one data model under every claim type (financing, pledge, hedge, guarantee cover);
   - `codes`: every rejection code, each with a plain-language reason;

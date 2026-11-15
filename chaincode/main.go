@@ -2,8 +2,8 @@
 // service (chaincode-as-a-service). The Drunix Lite Peers connect to it; it
 // never connects out.
 //
-// Sprint 0: only the functions needed to prove the network works. The business
-// rules (package rules) are wired in from Sprint 1.
+// The Sprint 0 probe functions (Ping, Put, Get, SetHolder, ...) stay for
+// network/smoke.sh; every other function is package contract.
 package main
 
 import (
@@ -12,6 +12,8 @@ import (
 	"log"
 	"os"
 
+	"capitaljaal/chaincode/codes"
+	"capitaljaal/chaincode/contract"
 	"capitaljaal/chaincode/ledger"
 	"capitaljaal/chaincode/policy"
 
@@ -101,8 +103,18 @@ func (chaincode) Invoke(stub shim.ChaincodeStubInterface) *peer.Response {
 		}
 		return shim.Success(v)
 	}
-	return shim.Error("UNKNOWN_FUNCTION")
+	// Everything else is the business contract. Its errors are always a
+	// catalogued code, sent as JSON so the API can parse them.
+	out, err := contract.Invoke(stub)
+	if err != nil {
+		return shim.Error(codes.Wrap(err).JSON())
+	}
+	return shim.Success(out)
 }
+
+// The real stub must satisfy the interface the business rules are written
+// against, so they run unchanged on Drunix and on memledger.
+var _ ledger.Stub = shim.ChaincodeStubInterface(nil)
 
 func main() {
 	id, addr := os.Getenv("CHAINCODE_ID"), os.Getenv("CHAINCODE_SERVER_ADDRESS")

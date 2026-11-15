@@ -19,11 +19,14 @@
 package model
 
 import (
+	"slices"
+
 	"capitaljaal/chaincode/rules"
 )
 
 // Doc types, stored in every record's "doc" field.
 const (
+	DocOrgAdmin    = "orgAdmin"
 	DocParticipant = "participant"
 	DocIdentity    = "identity"
 	DocConfig      = "config"
@@ -50,6 +53,9 @@ type Base struct {
 	UpdatedTx string `json:"updatedTx"`
 }
 
+// B returns the record's Base; every record type gets it by embedding.
+func (b *Base) B() *Base { return b }
+
 // ---------------------------------------------------------------------------
 // Participants and identities (T3)
 
@@ -67,6 +73,29 @@ const (
 
 // Roles is every role, for validation.
 var Roles = []Role{RoleSupplier, RoleBuyer, RoleLender, RoleGuarantor, RoleRatePublisher, RoleOperator}
+
+// RoleOrgs is which organisations may hold each role. It stops one org from
+// registering participants that act for another stakeholder group: a bank
+// cannot register its own "buyer" to accept invoices it then finances.
+var RoleOrgs = map[Role][]string{
+	RoleSupplier:      {"TradeMSP"},
+	RoleBuyer:         {"TradeMSP"},
+	RoleLender:        {"BankAMSP", "BankBMSP"},
+	RoleGuarantor:     {"NetworkMSP"},
+	RoleRatePublisher: {"NetworkMSP"},
+	RoleOperator:      {"NetworkMSP"},
+}
+
+// RoleAllowedIn reports whether an org may hold role.
+func RoleAllowedIn(role Role, mspID string) bool { return slices.Contains(RoleOrgs[role], mspID) }
+
+// OrgAdmin records the first administrator of an organisation in a
+// workspace. Its ID is the MSP ID.
+type OrgAdmin struct {
+	Base
+	MSPID         string `json:"mspId"`
+	ParticipantID string `json:"participantId"`
+}
 
 // Participant is a pseudonymous member of the network.
 type Participant struct {
@@ -265,12 +294,29 @@ type Claim struct {
 	CoverClaimID string `json:"coverClaimId,omitempty"`
 	// CoversClaimID links a COVER claim back to the FINANCING claim.
 	CoversClaimID string `json:"coversClaimId,omitempty"`
-	// ReductionReason records why Outstanding was last reduced (B8).
-	ReductionReason string `json:"reductionReason,omitempty"`
+	// ReductionReason records why Outstanding was last reduced or the claim
+	// released (B8). It is a fixed code, never free text, so nothing personal
+	// lands on the shared ledger.
+	ReductionReason ReductionReason `json:"reductionReason,omitempty"`
 	// ExternalRef is optional evidence of the claim outside the network,
 	// e.g. a CERSAI filing or TReDS factoring-unit reference (digest only).
 	ExternalRef string `json:"externalRef,omitempty"`
 }
+
+// ReductionReason is why a holder reduced or released a claim.
+type ReductionReason string
+
+const (
+	ReasonRepaidOffNetwork ReductionReason = "REPAID_OFF_NETWORK" // paid outside any rail we record
+	ReasonPartialRepayment ReductionReason = "PARTIAL_REPAYMENT"
+	ReasonCreditNote       ReductionReason = "CREDIT_NOTE" // invoice value reduced by the supplier
+	ReasonWriteOff         ReductionReason = "WRITE_OFF"
+	ReasonCorrection       ReductionReason = "CORRECTION"
+	ReasonFacilityClosed   ReductionReason = "FACILITY_CLOSED"
+)
+
+// ReductionReasons is every reason, for validation.
+var ReductionReasons = []ReductionReason{ReasonRepaidOffNetwork, ReasonPartialRepayment, ReasonCreditNote, ReasonWriteOff, ReasonCorrection, ReasonFacilityClosed}
 
 // ---------------------------------------------------------------------------
 // Guarantees (B5)

@@ -16,6 +16,7 @@ const sep = "~"
 
 func key(prefix, ws, id string) string { return prefix + sep + ws + sep + id }
 
+func OrgAdminKey(ws, mspID string) string       { return key("ORG", ws, mspID) }
 func ParticipantKey(ws, id string) string       { return key("PTC", ws, id) }
 func IdentityKey(ws, identityKey string) string { return key("IDN", ws, identityKey) }
 func ConfigKey(ws string) string                { return key("CFG", ws, "config") }
