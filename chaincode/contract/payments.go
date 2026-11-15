@@ -66,6 +66,9 @@ func reportPayment(c *Ctx, r ReportPaymentReq) (any, error) {
 	if !slices.Contains(model.EvidenceSources, r.Source) {
 		return nil, codes.New(codes.BadRequest, "source must be one of %v", model.EvidenceSources)
 	}
+	if want := sourcesFor(rcv); !slices.Contains(want, r.Source) {
+		return nil, codes.New(codes.BadRequest, "a %s invoice is paid by %v, not %s", rcv.Amt.Ccy, want, r.Source)
+	}
 	if err := model.ValidDigest("refHash", r.RefHash); err != nil {
 		return nil, err
 	}
@@ -76,6 +79,9 @@ func reportPayment(c *Ctx, r ReportPaymentReq) (any, error) {
 		return nil, codes.New(codes.CurrencyMismatch, "invoice in %s, payment in %s", rcv.Amt.Ccy, r.Amt.Ccy)
 	}
 	if r.Amt.Value != rcv.Amt.Value {
+		if rcv.IsForeign() {
+			return nil, codes.New(codes.RealisationMismatch, "realised %s %d against an invoice of %d", r.Amt.Ccy, r.Amt.Value, rcv.Amt.Value)
+		}
 		return nil, codes.New(codes.InvalidAmount, "payment evidence covers the whole invoice: %d, not %d", rcv.Amt.Value, r.Amt.Value)
 	}
 	payee, err := c.participant(r.Payee, "")
@@ -113,6 +119,16 @@ func reportPayment(c *Ctx, r ReportPaymentReq) (any, error) {
 	rcv.PendingEvidence = id
 	c.Say("%s reported paying %s %d for invoice %s to %s via %s; awaiting the payee", c.Actor.ID, r.Amt.Ccy, r.Amt.Value, rcv.ID, payee.ID, r.Source)
 	return ev, c.update(model.ReceivableKey(c.WS, rcv.ID), rcv)
+}
+
+// sourcesFor is the rails a payment for rcv can arrive on: domestic rails
+// for an INR invoice; for a foreign-currency one, the cross-border
+// reference or the realisation certificate, which also closes its hedges.
+func sourcesFor(rcv *model.Receivable) []model.EvidenceSource {
+	if rcv.IsForeign() {
+		return []model.EvidenceSource{model.SourceCrossBorderUETR, model.SourceExportRealisation}
+	}
+	return []model.EvidenceSource{model.SourceDomesticTransfer, model.SourceMandateDebit}
 }
 
 // entitled refuses a payee the invoice is not owed to.

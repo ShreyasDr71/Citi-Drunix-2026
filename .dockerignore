@@ -9,3 +9,6 @@ AGENTS.md
 **/node_modules
 **/dist
 *.png
+**/*.test
+**/coverage.out
+**/coverage.html

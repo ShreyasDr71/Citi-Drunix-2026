@@ -32,6 +32,7 @@ func GuaranteeKey(ws, id string) string       { return key("GTE", ws, id) }
 func EvidenceKey(ws, id string) string        { return key("EVD", ws, id) }
 func PaymentRefKey(ws, refHash string) string { return key("REF", ws, refHash) }
 func RateFixKey(ws, pair string) string       { return key("RTE", ws, pair) }
+func AuditKey(ws, txID string) string         { return key("AUD", ws, txID) }
 
 // TermsKey is the private-collection key of a claim's terms.
 func TermsKey(ws, claimID string) string { return key("TRM", ws, claimID) }

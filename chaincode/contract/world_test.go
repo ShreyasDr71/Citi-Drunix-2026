@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -201,8 +202,13 @@ func (w *world) afterCommit(fn string, o memledger.Outcome) {
 	if err := json.Unmarshal(ev.Payload, &ae); err != nil {
 		w.t.Fatalf("%s audit: %v", fn, err)
 	}
-	if ae.Fn != fn || ae.TxID != o.TxID || ae.ActorMSP == "" || ae.Actor == "" || len(ae.Changes) == 0 {
+	if ae.Fn != fn || ae.TxID != o.TxID || ae.ActorMSP == "" || ae.Actor == "" || len(ae.Changes) == 0 || ae.Doc != model.DocAudit {
 		w.t.Fatalf("%s audit incomplete: %+v", fn, ae)
+	}
+	// State comes back normalised (Drunix finding 2): compare decoded.
+	var stored model.AuditEvent
+	if err := json.Unmarshal(w.l.Committed(model.AuditKey(ae.WS, o.TxID)), &stored); err != nil || !reflect.DeepEqual(stored, ae) {
+		w.t.Fatalf("%s audit record in state %+v differs from event %+v (%v)", fn, stored, ae, err)
 	}
 	for _, ch := range ae.Changes {
 		if ch.Action == "PUT_PRIVATE" {
@@ -371,16 +377,61 @@ func (w *world) attachCover(holder, claim, guarantee string, amount int64) strin
 	return w.must(holder, "AttachCover", obj{"claimId": claim, "guaranteeId": guarantee, "amount": amount})["id"].(string)
 }
 
-// paymentReq is the buyer's full-value domestic transfer report with a
-// fresh reference.
+// paymentReq is the buyer's full-value report with a fresh reference: a
+// domestic transfer for an INR invoice, a cross-border UETR otherwise.
 func (w *world) paymentReq(rcv, payee string) obj {
 	w.refSeq++
 	r := w.receivable(rcv)
+	src := model.SourceDomesticTransfer
+	if r.IsForeign() {
+		src = model.SourceCrossBorderUETR
+	}
 	return obj{
 		"receivableId": rcv, "payee": payee,
 		"amt":    obj{"ccy": r.Amt.Ccy, "value": r.Amt.Value},
-		"source": model.SourceDomesticTransfer, "refHash": digest(fmt.Sprintf("utr-%d", w.refSeq)),
+		"source": src, "refHash": digest(fmt.Sprintf("utr-%d", w.refSeq)),
 	}
+}
+
+// US$ amounts in cents; the reference rate in micros.
+const (
+	usd     = 100
+	usdRate = 83_250_000 // 83.25 INR per USD
+)
+
+// publishRate attests ccy/INR as of now, registering the Network org's
+// rate publisher on first use.
+func (w *world) publishRate(ccy string, micros int64) {
+	w.t.Helper()
+	if _, ok := w.users["rates"]; !ok {
+		w.register("ops", "rates", "NetworkMSP", model.RoleRatePublisher, false)
+	}
+	w.must("rates", "PublishRate", obj{"ccy": ccy, "rateMicros": micros, "asOf": model.Stamp(w.now)})
+}
+
+// usdInvoiceReq is a fresh export invoice registration request.
+func (w *world) usdInvoiceReq(value int64) obj {
+	req := w.invoiceReq(value)
+	req["amt"] = obj{"ccy": "USD", "value": value}
+	req["exportDate"] = "2026-11-02"
+	return req
+}
+
+// usdInvoice registers and accepts an export invoice, consenting to each
+// named lender for financing and hedging. A USD rate must be attested.
+func (w *world) usdInvoice(value int64, lenders ...string) string {
+	w.t.Helper()
+	id := w.must("msme", "RegisterReceivable", w.usdInvoiceReq(value))["id"].(string)
+	w.must("buyer", "AcceptReceivable", obj{"receivableId": id})
+	for _, l := range lenders {
+		w.consent(id, l, model.ClaimFinancing, model.ClaimHedge)
+	}
+	return id
+}
+
+func (w *world) hedge(lender, rcv string, amount int64) string {
+	w.t.Helper()
+	return w.must(lender, "BookHedge", obj{"receivableId": rcv, "amount": amount})["id"].(string)
 }
 
 func (w *world) reportPayment(rcv, payee string) string {

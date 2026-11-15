@@ -104,7 +104,7 @@ func TestKeysAreDeterministicAndDistinct(t *testing.T) {
 	keys := []string{
 		ParticipantKey("w1", "x"), IdentityKey("w1", "x"), ConfigKey("w1"), ReceivableKey("w1", "x"),
 		InvoiceFPKey("w1", "x"), ConsentKey("w1", "x", "y"), ClaimKey("w1", "x"), GuaranteeKey("w1", "x"),
-		EvidenceKey("w1", "x"), PaymentRefKey("w1", "x"), RateFixKey("w1", "x"), TermsKey("w1", "x"),
+		EvidenceKey("w1", "x"), PaymentRefKey("w1", "x"), RateFixKey("w1", "x"), TermsKey("w1", "x"), AuditKey("w1", "x"),
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
@@ -199,5 +199,19 @@ func TestTermsCollections(t *testing.T) {
 	}
 	if _, ok := TermsCollection("TradeMSP"); ok {
 		t.Error("Trade has no terms collection of its own")
+	}
+}
+
+func TestRealisationDueDate(t *testing.T) {
+	for export, want := range map[string]string{
+		"2026-11-02": "2027-08-02",
+		"2026-05-31": "2027-02-28", // clamped, not rolled into March
+		"2027-05-31": "2028-02-29", // leap year
+		"2026-04-30": "2027-01-30",
+	} {
+		d, _ := time.Parse(time.DateOnly, export)
+		if got := RealisationDueDate(d); got != want {
+			t.Errorf("%s: got %s, want %s", export, got, want)
+		}
 	}
 }

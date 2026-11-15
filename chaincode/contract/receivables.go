@@ -87,18 +87,23 @@ func registerReceivable(c *Ctx, r RegisterReceivableReq) (any, error) {
 		Eligible:    rules.Bucket{Capacity: r.Amt.Value},
 	}
 	if rcv.IsForeign() {
-		// A foreign currency is usable only once a reference rate exists.
-		attested, err := c.exists(model.RateFixKey(c.WS, model.RatePair(r.Amt.Ccy)))
+		// A foreign currency is usable only once a reference rate exists,
+		// and only while that rate is current.
+		if _, err := c.rate(r.Amt.Ccy); err != nil {
+			if codes.CodeOf(err) == codes.RateNotAttested {
+				return nil, codes.New(codes.UnsupportedCurrency, "no attested %s rate", model.RatePair(r.Amt.Ccy))
+			}
+			return nil, err
+		}
+		export, err := model.ParseDate("exportDate", r.ExportDate)
 		if err != nil {
 			return nil, err
 		}
-		if !attested {
-			return nil, codes.New(codes.UnsupportedCurrency, "no attested %s rate", model.RatePair(r.Amt.Ccy))
-		}
-		if _, err := model.ParseDate("exportDate", r.ExportDate); err != nil {
-			return nil, err
+		if export.After(c.Now) {
+			return nil, codes.New(codes.BadRequest, "exportDate is in the future")
 		}
 		rcv.ExportDate = r.ExportDate
+		rcv.RealisationDue = model.RealisationDueDate(export)
 		rcv.FXExposure = &rules.Bucket{Capacity: r.Amt.Value}
 	} else if r.ExportDate != "" {
 		return nil, codes.New(codes.BadRequest, "an INR invoice has no export date")

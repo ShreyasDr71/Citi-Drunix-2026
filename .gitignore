@@ -21,7 +21,8 @@ dist/
 *.exe
 *.test
 *.out
-coverage.*
+coverage.out
+coverage.html
 
 # Web
 node_modules/

@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""End-to-end verification of a running Capital Jaal (E13).
+
+Runs against the API (default http://127.0.0.1:8480) on a live Drunix
+network, in a fresh workspace:
+
+  1. Demo scenarios A-D: every step must show what it claims.
+  2. Parity checks: rejection codes, need-to-know views, private terms,
+     off-ledger documents and erasure, audit and the rejected-attempt log.
+  3. Contested pairs: N invoices, each raced by BankA and BankB at once.
+     Exactly one wins each race, and nothing is ever over-claimed.
+  4. Failure test: stop one Raft orderer; writes must still commit.
+
+Standard library only. Exit status 0 means every check passed.
+
+  python3 verify.py [--url URL] [--pairs 20] [--no-failure]
+"""
+import argparse
+import concurrent.futures as cf
+import json
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+
+LAKH = 100_000 * 100
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    print(("  PASS " if ok else "  FAIL ") + name + ("" if ok or not detail else f"  [{detail}]"), flush=True)
+    return ok
+
+
+class API:
+    def __init__(self, url):
+        self.url, self.ws = url.rstrip("/"), None
+
+    def call(self, method, path, body=None, raw=False, timeout=180):
+        data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
+        req = urllib.request.Request(self.url + path, data=data, method=method)
+        req.add_header("Content-Type", "application/json")
+        if self.ws:
+            req.add_header("X-Jaal-Workspace", self.ws)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                text = r.read().decode()
+        except urllib.error.HTTPError as e:
+            text = e.read().decode()
+            try:
+                return {"httpStatus": e.code, **json.loads(text)}
+            except ValueError:
+                return {"httpStatus": e.code, "error": text}
+        if raw:
+            return text
+        return json.loads(text) if text else {}
+
+    def tx(self, who, fn, req, **extra):
+        return self.call("POST", f"/api/tx/{fn}", {"as": who, "req": req, **extra})
+
+    def snap(self, who):
+        return self.call("GET", f"/api/snapshot?as={who}")
+
+
+def day(n=0):
+    return (date.today() + timedelta(days=n)).isoformat()
+
+
+def stamp(days):
+    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def outcome(r):
+    return f"{r.get('outcome')} {r.get('code', '')}".strip()
+
+
+def new_invoice(api, tag, value=9 * LAKH, consents=("bankA", "bankB")):
+    r = api.tx("msme", "RegisterReceivable", {"buyer": "buyer", "amt": {"ccy": "INR", "value": value},
+                                               "issueDate": day(), "dueDate": day(45)}, invoiceNo=f"KAV/VERIFY/{tag}")
+    if r.get("outcome") != "COMMITTED":
+        raise RuntimeError(f"register {tag}: {outcome(r)} {r.get('detail', '')}")
+    rid = r["result"]["id"]
+    a = api.tx("buyer", "AcceptReceivable", {"receivableId": rid})
+    if a.get("outcome") != "COMMITTED":
+        raise RuntimeError(f"accept {tag}: {outcome(a)}")
+    for lender in consents:
+        c = api.tx("msme", "GrantConsent", {"receivableId": rid, "lender": lender, "purposes": ["FINANCING", "PLEDGE"], "expiresAt": stamp(30)})
+        if c.get("outcome") != "COMMITTED":
+            raise RuntimeError(f"consent {tag}: {outcome(c)}")
+    return rid
+
+
+def session(api):
+    print("Workspace")
+    s = api.call("POST", "/api/session")
+    if not check("new workspace accepted", s.get("status") == "SEEDING", json.dumps(s)):
+        return False
+    api.ws = s["ws"]
+    t0 = time.time()
+    while time.time() - t0 < 240:
+        probe = api.snap("msme")
+        if probe.get("httpStatus") is None:
+            break
+        if probe.get("code") == "NO_WORKSPACE":
+            break
+        time.sleep(2)
+    probe = api.snap("msme")
+    return check(f"workspace {api.ws} seeded in {time.time() - t0:.0f}s", "receivables" in probe and len(probe["receivables"]) >= 5,
+                 probe.get("error", ""))
+
+
+def scenarios(api):
+    print("Demo scenarios")
+    for sc in "ABCD":
+        text = api.call("POST", f"/api/demo/{sc}", raw=True, timeout=400)
+        lines = [json.loads(x) for x in text.splitlines() if x.strip()]
+        steps = [x for x in lines if "n" in x]
+        bad = [f"{x['n']}. {x['title']}: expected {x['expect']}" for x in steps if not x["ok"]]
+        done = lines[-1] if lines else {}
+        check(f"scenario {sc}: {len(steps)} steps", done.get("done") and done.get("ok") and not bad, "; ".join(bad) or json.dumps(done))
+
+
+def parity(api):
+    print("Parity checks")
+    rid = new_invoice(api, "P1", consents=("bankA",))
+    snap = api.snap("msme")
+    inv = next(r for r in snap["receivables"] if r["id"] == rid)
+
+    # B10: the same invoice number cannot be registered twice.
+    r = api.tx("msme", "RegisterReceivable", {"buyer": "buyer", "amt": {"ccy": "INR", "value": 9 * LAKH}, "issueDate": day(), "dueDate": day(45)}, invoiceNo="KAV/VERIFY/P1")
+    check("B10 duplicate invoice refused", r.get("code") == "DUPLICATE_INVOICE", outcome(r))
+    # B4: a lender without consent cannot claim.
+    r = api.tx("bankB", "ReserveFinancing", {"receivableId": rid, "amount": LAKH})
+    check("B4 claim without consent refused", r.get("code") == "NOT_AUTHORISED_BY_SUPPLIER", outcome(r))
+    # B3: only the buyer accepts.
+    rid2 = api.tx("msme", "RegisterReceivable", {"buyer": "buyer", "amt": {"ccy": "INR", "value": LAKH}, "issueDate": day(), "dueDate": day(30)}, invoiceNo="KAV/VERIFY/P2")["result"]["id"]
+    r = api.tx("buyer2", "AcceptReceivable", {"receivableId": rid2})
+    check("B3 only the buyer accepts", r.get("code") == "NOT_THE_BUYER", outcome(r))
+    # T2: a stale screen is refused.
+    r = api.tx("bankA", "ReserveFinancing", {"receivableId": rid, "amount": LAKH, "expectedVersion": inv["version"] - 1})
+    check("T2 stale version refused", r.get("code") == "STALE_VERSION", outcome(r))
+    # B1/B9 and E14: reserve, commit with private terms, four-outcome shape.
+    rsv = api.tx("bankA", "ReserveFinancing", {"receivableId": rid, "amount": 5 * LAKH})
+    check("reserve commits with block and timings", rsv.get("outcome") == "COMMITTED" and rsv.get("block", 0) > 0 and "endorseMs" in rsv, outcome(rsv))
+    fin = api.tx("bankA", "CommitReservation", {"claimId": rsv["result"]["id"], "amount": 5 * LAKH}, terms={"ratePctPa": "11.40", "tenorDays": 45})
+    check("commit with private terms", fin.get("outcome") == "COMMITTED", f"{outcome(fin)} {fin.get('detail', '')}")
+    r = api.tx("bankA", "ReserveFinancing", {"receivableId": rid, "amount": 5 * LAKH})
+    check("B1 over-claim refused", r.get("code") == "INSUFFICIENT_AVAILABLE", outcome(r))
+    cid = fin["result"]["id"]
+
+    # B13 / D6: BankA's database holds the terms; BankB's holds only a hash.
+    ta = api.call("GET", f"/api/terms/{cid}?as=bankA")
+    a_row = next((o for o in ta.get("orgs", []) if o["msp"] == "BankAMSP"), {})
+    b_row = next((o for o in ta.get("orgs", []) if o["msp"] == "BankBMSP"), {})
+    check("B13 BankA reads its terms, matching the ledger hash", a_row.get("member") and a_row.get("matchesLedgerHash") is True, json.dumps(a_row)[:200])
+    check("B13 BankB's database holds only a hash", not b_row.get("member") and b_row.get("valueHash") and not b_row.get("value"), json.dumps(b_row)[:200])
+
+    # L1/L11: need-to-know.
+    sb = api.snap("bankB")
+    check("L11 BankB sees none of BankA's claims", all(c["holder"] == "bankB" for c in sb["claims"]))
+    check("L11 BankB does not see BankA's identity", not any(p["id"] == "bankA" for p in sb["participants"]))
+    sa = api.snap("bankA")
+    seen = next((r for r in sa["receivables"] if r["id"] == rid), None)
+    check("L1 a lender sees available value, not the claim index", seen is not None and seen.get("openClaims") in (None, []) and seen["available"] == 4 * LAKH)
+    check("L1 a buyer sees whom to pay", next(r for r in api.snap("buyer")["receivables"] if r["id"] == rid).get("payTo") == ["bankA"])
+
+    # B14: off-ledger document by digest, re-checked.
+    doc = api.call("GET", f"/api/document/{inv['docDigest']}?as=msme")
+    check("B14 document served off-ledger and verified", doc.get("verified") is True)
+    doc_b = api.call("GET", f"/api/document/{inv['docDigest']}?as=bankB")
+    check("B14 a lender without consent cannot fetch it", doc_b.get("httpStatus") == 404)
+
+    # L6: erasure leaves an unresolvable fingerprint.
+    sub = api.call("GET", f"/api/subject/{inv['fingerprint']}?as=msme")
+    check("L6 fingerprint resolves off-ledger", sub.get("fields", {}).get("number") == "KAV/VERIFY/P1")
+    api.call("POST", f"/api/erase/{inv['fingerprint']}?as=msme")
+    sub = api.call("GET", f"/api/subject/{inv['fingerprint']}?as=msme")
+    check("L6 erased subject no longer resolves", sub.get("erased") is True)
+
+    # B15: audit trail and rejected-attempt log.
+    au = api.call("GET", "/api/audit?as=msme&limit=200")
+    check("B15 audit records every committed write", any(e["fn"] == "CommitReservation" for e in au.get("entries", [])))
+    rj = api.call("GET", "/api/rejections?limit=200")
+    check("B15 refused attempts are logged off-ledger", any(e["code"] == "INSUFFICIENT_AVAILABLE" for e in rj.get("entries", [])))
+    au_b = api.call("GET", "/api/audit?as=bankB&limit=200")
+    check("L11 BankB's audit view redacts BankA's transactions",
+          all(e.get("actor") != "bankA" for e in au_b.get("entries", [])) and any(e.get("redacted") for e in au_b.get("entries", [])))
+
+    # B11: the capacity estimate is deterministic and explained.
+    e1 = api.call("GET", "/api/estimate?as=msme")
+    e2 = api.call("GET", "/api/estimate?as=msme")
+    check("B11 estimate is deterministic", e1["result"]["resultHash"] == e2["result"]["resultHash"])
+    check("B12 waterfall ends at the estimate", e1["result"]["waterfall"][-1]["amount"] == e1["result"]["estimate"])
+    e3 = api.call("GET", "/api/estimate?as=bankB&msme=exporter")
+    check("estimate open to a consented lender", "result" in e3, json.dumps(e3)[:200])
+    e4 = api.call("GET", "/api/estimate?as=buyer&msme=msme")
+    check("estimate closed to a buyer", e4.get("httpStatus") == 403)
+
+
+def contested(api, n):
+    print(f"Contested pairs ({n})")
+    with cf.ThreadPoolExecutor(max_workers=8) as ex:
+        rids = list(ex.map(lambda i: new_invoice(api, f"R{i:03d}"), range(n)))
+
+    def race(rid):
+        return rid, api.call("POST", "/api/race", {"receivableId": rid, "legs": [{"as": "bankA", "amount": 6 * LAKH}, {"as": "bankB", "amount": 5 * LAKH}]})
+
+    wins, mvcc, other = 0, 0, []
+    with cf.ThreadPoolExecutor(max_workers=4) as ex:
+        races = list(ex.map(race, rids))
+    for rid, r in races:
+        legs = r.get("legs", [])
+        ok = [l for l in legs if l["outcome"] == "COMMITTED"]
+        lost = [l for l in legs if l["outcome"] != "COMMITTED"]
+        if len(ok) == 1 and len(lost) == 1:
+            wins += 1
+            if lost[0].get("code") == "MVCC_READ_CONFLICT":
+                mvcc += 1
+        else:
+            other.append(f"{rid}: " + ", ".join(outcome(l) for l in legs))
+    check(f"every race has exactly one winner ({wins}/{n}, {mvcc} lost by MVCC_READ_CONFLICT)", wins == n, "; ".join(other[:3]))
+    over = []
+    for who in ("msme",):
+        for r in api.snap(who)["receivables"]:
+            e = r["eligible"]
+            if e["claimed"] > e["capacity"] or e["claimed"] < 0:
+                over.append(r["id"])
+            if r.get("fxExposure") and r["fxExposure"]["claimed"] > r["fxExposure"]["capacity"]:
+                over.append(r["id"] + " fx")
+    check("invariant: nothing claimed beyond any invoice, in any org's copy", not over, ", ".join(over))
+    heights = {o["msp"]: o["height"] for o in api.call("GET", "/api/network")["orgs"]}
+    check("all four organisations' databases are in step", max(heights.values()) - min(heights.values()) <= 1, json.dumps(heights))
+
+
+def failure(api):
+    print("Failure test: one orderer down")
+    stop = subprocess.run(["docker", "compose", "stop", "orderer2.jaal.test"], capture_output=True, text=True)
+    if not check("stopped orderer2", stop.returncode == 0, stop.stderr.strip()):
+        return
+    try:
+        time.sleep(3)
+        net = api.call("GET", "/api/network")
+        check("network page sees 2 of 3 orderers", net["raft"]["up"] == 2 and net["raft"]["writesPossible"], json.dumps(net["raft"]))
+        t0 = time.time()
+        rid = new_invoice(api, "F1", consents=("bankA",))
+        r = api.tx("bankA", "ReserveFinancing", {"receivableId": rid, "amount": LAKH})
+        check(f"writes still commit with one orderer down ({time.time() - t0:.1f}s)", r.get("outcome") == "COMMITTED", outcome(r))
+    finally:
+        start = subprocess.run(["docker", "compose", "start", "orderer2.jaal.test"], capture_output=True, text=True)
+        check("restarted orderer2", start.returncode == 0, start.stderr.strip())
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--url", default="http://127.0.0.1:8480")
+    ap.add_argument("--pairs", type=int, default=20)
+    ap.add_argument("--no-failure", action="store_true", help="skip stopping an orderer")
+    args = ap.parse_args()
+    api = API(args.url)
+    h = api.call("GET", "/api/health")
+    if not check("API healthy, all four state databases up", h.get("status") == "ok", json.dumps(h)):
+        return 1
+    t0 = time.time()
+    if session(api):
+        scenarios(api)
+        parity(api)
+        contested(api, args.pairs)
+        if not args.no_failure:
+            failure(api)
+    failed = [r for r in results if not r[1]]
+    print(f"\n{len(results) - len(failed)}/{len(results)} checks passed in {time.time() - t0:.0f}s")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

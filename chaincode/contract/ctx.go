@@ -12,7 +12,8 @@
 //   - a record is never read after this transaction wrote it, since on
 //     Fabric the read would return the old value;
 //   - every writing transaction emits exactly one audit event naming every
-//     change (B15). Business code cannot write state any other way.
+//     change, and stores it at AuditKey (B15). Business code cannot write
+//     state any other way.
 package contract
 
 import (
@@ -202,7 +203,7 @@ func (c *Ctx) actorID() string {
 
 func (c *Ctx) emitAudit() error {
 	ev := model.AuditEvent{
-		WS: c.WS, TxID: c.TxID, Fn: c.Fn,
+		Doc: model.DocAudit, WS: c.WS, TxID: c.TxID, Fn: c.Fn,
 		Actor: c.actorID(), ActorMSP: c.Ident.MSPID, At: c.NowS,
 		Summary: c.summary, Changes: c.changes,
 	}
@@ -216,7 +217,9 @@ func (c *Ctx) emitAudit() error {
 	if err := c.stub.SetEvent(model.AuditEventName, b); err != nil {
 		return codes.New(codes.Internal, "audit: %v", err)
 	}
-	return nil
+	// The audit record is not itself listed in Changes; its key is unique to
+	// the transaction, so it never conflicts with another.
+	return ledger.PutJSON(c.stub, model.AuditKey(c.WS, c.TxID), ev)
 }
 
 // ---------------------------------------------------------------------------

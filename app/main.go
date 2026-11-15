@@ -1,27 +1,123 @@
-// Command app is the Capital Jaal API. For now it only reports health.
+// Command app is the Capital Jaal API and UI: one process holding one
+// gateway connection per organisation (D11).
+//
+// Configuration (environment):
+//
+//	ADDR          listen address (default :8080)
+//	NETWORK_DIR   the network volume with client identities (default /network)
+//	DATA_DIR      off-ledger store (default /data)
+//	CHANNEL       channel name (default jaal)
+//	CHAINCODE     chaincode name (default jaal)
+//	DOMAIN        organisation domain (default jaal.test)
 package main
 
 import (
-	"encoding/json"
+	"context"
+	"embed"
+	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"capitaljaal/app/internal/api"
+	"capitaljaal/app/internal/cast"
+	"capitaljaal/app/internal/fabric"
+	"capitaljaal/app/internal/offledger"
+	"capitaljaal/app/internal/state"
 )
 
-func newMux() *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-	})
-	return mux
+//go:embed web
+var webFiles embed.FS
+
+// UI is the embedded single-page UI.
+func UI() fs.FS {
+	sub, err := fs.Sub(webFiles, "web")
+	if err != nil {
+		panic(err)
+	}
+	return sub
 }
 
-func main() {
-	addr := os.Getenv("ADDR")
-	if addr == "" {
-		addr = ":8080"
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
 	}
-	log.Printf("capital jaal app listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, newMux()))
+	return def
+}
+
+// orgHost is an MSP's host label: BankAMSP -> banka.
+func orgHost(msp string) string { return strings.ToLower(strings.TrimSuffix(msp, "MSP")) }
+
+func main() {
+	addr := env("ADDR", ":8080")
+	netDir := env("NETWORK_DIR", "/network")
+	dataDir := env("DATA_DIR", "/data")
+	channel, chaincode, domain := env("CHANNEL", "jaal"), env("CHAINCODE", "jaal"), env("DOMAIN", "jaal.test")
+
+	var orgs []fabric.Org
+	dsns := map[string]string{}
+	peers := map[string][]string{}
+	for _, msp := range cast.Orgs {
+		h := orgHost(msp)
+		lite := fmt.Sprintf("peer0.%s.%s", h, domain)
+		orgs = append(orgs, fabric.Org{MSP: msp, Endpoint: lite + ":7051", Hostname: lite})
+		dsns[msp] = env("DSN_"+strings.ToUpper(h), fmt.Sprintf("postgres://yugabyte:yugabyte@yugabyte-%s:5433/yugabyte?sslmode=disable", h))
+		peers[msp] = []string{lite + ":7051", fmt.Sprintf("peer1.%s.%s:7061", h, domain)}
+	}
+	orderers := []string{}
+	for i := 1; i <= 3; i++ {
+		orderers = append(orderers, fmt.Sprintf("orderer%d.%s:7050", i, domain))
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	db, err := state.Open(ctx, channel, chaincode, dsns)
+	if err != nil {
+		log.Fatalf("state databases: %v", err)
+	}
+	defer db.Close()
+	fab, err := fabric.Connect(netDir, channel, chaincode, orgs, db)
+	if err != nil {
+		log.Fatalf("gateways: %v", err)
+	}
+	defer fab.Close()
+	// Private terms go only to the holder bank's collection (shared with
+	// Trade). Endorsers: the caller's org, Trade and Network: 3 of 4, and
+	// never the competing bank.
+	fab.TransientEndorsers = func(caller string) []string {
+		out := []string{caller}
+		for _, o := range []string{"TradeMSP", "NetworkMSP"} {
+			if o != caller {
+				out = append(out, o)
+			}
+		}
+		return out
+	}
+	off, err := offledger.Open(dataDir)
+	if err != nil {
+		log.Fatalf("off-ledger store: %v", err)
+	}
+
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           api.New(api.Config{Orderers: orderers, Peers: peers}, fab, db, off, UI()).Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	log.Printf("capital jaal listening on %s (channel %s, chaincode %s)", addr, channel, chaincode)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
 }

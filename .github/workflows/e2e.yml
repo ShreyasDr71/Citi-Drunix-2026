@@ -1,0 +1,50 @@
+name: e2e
+
+# Brings up the whole network (29 containers plus chaincode and app) on a
+# GitHub runner and runs verify.py against it: the demo scenarios, parity
+# checks, contested cross-org pairs and the one-orderer-down failure test.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pairs:
+        description: contested pairs to race
+        default: "20"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: start the network, chaincode and app
+        run: docker compose up -d --build
+      - name: wait for the API
+        run: |
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8480/api/health && exit 0
+            sleep 5
+          done
+          exit 1
+      - name: verify.py
+        run: python3 verify.py --pairs "${{ github.event.inputs.pairs || '20' }}"
+      - name: container state and logs on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail 200 app jaal-cc network-setup peer0.banka.jaal.test peer1.banka.jaal.test orderer1.jaal.test
+      - name: tear down
+        if: always()
+        run: docker compose down -v

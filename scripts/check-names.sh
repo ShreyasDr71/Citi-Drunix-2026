@@ -14,7 +14,7 @@ fail=0
 if git grep -n -i -w -E "$everywhere" -- . ":!$self" ':!**/vendor/**'; then
   fail=1
 fi
-if [ -d web ] && git grep -n -i -w -E "$ui_only" -- web; then
+if git grep -n -i -w -E "$ui_only" -- app/web; then
   fail=1
 fi
 

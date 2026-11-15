@@ -13,7 +13,7 @@
 #   KeyDB  transient store for private data
 #   YugabyteDB  SQL world state
 # Node configuration mirrors npci/drunix drunix-network/test-network.
-# Nothing is published on the host.
+# Only the app (API + UI) is published, on 127.0.0.1:${JAAL_PORT:-8480}.
 
 name: capitaljaal
 
@@ -597,7 +597,24 @@ services:
     depends_on: { network-init: { condition: service_completed_successfully } }
     restart: unless-stopped
 
+  app:   # API + UI; the only service published, and only on localhost
+    build: { context: ., dockerfile: app/Dockerfile }
+    image: capitaljaal/app:dev
+    environment:
+      ADDR: ":8080"
+      NETWORK_DIR: /network
+      DATA_DIR: /data
+    volumes: [ *network-ro, "app-data:/data" ]
+    ports: [ "127.0.0.1:${JAAL_PORT:-8480}:8080" ]
+    read_only: true
+    security_opt: [ "no-new-privileges:true" ]
+    depends_on:
+      network-setup: { condition: service_completed_successfully }
+      jaal-cc: { condition: service_started }
+    restart: unless-stopped
+
 volumes:
+  app-data:
   network:
   orderer1:
   orderer1-root:

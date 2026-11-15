@@ -426,8 +426,11 @@ func transferClaim(c *Ctx, r TransferReq) (any, error) {
 	if cl.Status != model.ClaimActive {
 		return nil, codes.New(codes.InvalidState, "claim %s is %s, not ACTIVE", cl.ID, cl.Status)
 	}
-	if cl.Type == model.ClaimCover {
+	switch cl.Type {
+	case model.ClaimCover:
 		return nil, codes.New(codes.InvalidState, "cover %s moves only with the financing claim it backs", cl.ID)
+	case model.ClaimHedge:
+		return nil, codes.New(codes.InvalidState, "hedge %s is the booking bank's own contract and is never transferred", cl.ID)
 	}
 	if r.To == c.Actor.ID {
 		return nil, codes.New(codes.BadRequest, "claim %s is already yours", cl.ID)

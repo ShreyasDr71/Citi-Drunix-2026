@@ -20,6 +20,7 @@ package model
 
 import (
 	"slices"
+	"time"
 
 	"capitaljaal/chaincode/rules"
 )
@@ -38,6 +39,7 @@ const (
 	DocEvidence    = "paymentEvidence"
 	DocPaymentRef  = "paymentRef"
 	DocRateFix     = "rateFix"
+	DocAudit       = "audit"
 )
 
 // Base is embedded in every record.
@@ -173,6 +175,9 @@ type Receivable struct {
 	FXExposure *rules.Bucket `json:"fxExposure,omitempty"`
 	// ExportDate starts the realisation deadline (foreign-currency only).
 	ExportDate string `json:"exportDate,omitempty"`
+	// RealisationDue is the date export proceeds must be realised by
+	// (ExportDate + RealisationMonths), YYYY-MM-DD (L5).
+	RealisationDue string `json:"realisationDue,omitempty"`
 
 	// OpenReservations counts RESERVED claims, capped by Config (B9).
 	OpenReservations int `json:"openReservations"`
@@ -188,6 +193,20 @@ type Receivable struct {
 
 // IsForeign reports whether the invoice is in a currency other than INR.
 func (r Receivable) IsForeign() bool { return r.Amt.Ccy != INR }
+
+// RealisationMonths is how long after export the proceeds of a
+// foreign-currency invoice must be realised (L5, FEMA; illustrative, to be
+// verified). Export invoices in INR, which have a 12-month period, are out
+// of scope: an INR invoice here is domestic.
+const RealisationMonths = 9
+
+// RealisationDueDate is exportDate + RealisationMonths, clamped to the end
+// of the month (31 May + 9 months is 29 Feb, not 2 Mar).
+func RealisationDueDate(exportDate time.Time) string {
+	first := time.Date(exportDate.Year(), exportDate.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, RealisationMonths, 0)
+	last := first.AddDate(0, 1, -1).Day()
+	return first.AddDate(0, 0, min(exportDate.Day(), last)-1).Format(time.DateOnly)
+}
 
 // InvoiceFingerprint reserves a fingerprint so an invoice is registered
 // once (B10). Its ID is the fingerprint itself.
@@ -309,6 +328,11 @@ type Claim struct {
 	ExternalRef string `json:"externalRef,omitempty"`
 	// EvidenceID is the confirmed payment evidence that closed the claim.
 	EvidenceID string `json:"evidenceId,omitempty"`
+	// RefRateMicros and RefRateAsOf record, for a HEDGE, the attested
+	// reference rate it was valued at when booked. The dealt forward rate is
+	// private terms, never here.
+	RefRateMicros int64  `json:"refRateMicros,omitempty"`
+	RefRateAsOf   string `json:"refRateAsOf,omitempty"`
 }
 
 // ReductionReason is why a holder reduced or released a claim.
@@ -440,8 +464,11 @@ type Change struct {
 }
 
 // AuditEvent is the single chaincode event every writing transaction emits.
-// A transaction that writes state without one is refused.
+// The same record is also written to state at AuditKey(ws, txID), so every
+// organisation's own SQL state database holds the full trail (B15), and the
+// API can tell its own database has caught up by one point read (T4).
 type AuditEvent struct {
+	Doc      string   `json:"doc"` // always DocAudit
 	WS       string   `json:"ws"`
 	TxID     string   `json:"txId"`
 	Fn       string   `json:"fn"`

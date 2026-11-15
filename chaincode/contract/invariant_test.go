@@ -24,9 +24,9 @@ import (
 func TestRandomisedInvariant(t *testing.T) {
 	commits := map[string]int{}
 	refused := map[codes.Code]int{}
-	for seed := uint64(1); seed <= 8; seed++ {
+	for seed := uint64(1); seed <= 25; seed++ {
 		t.Run(fmt.Sprint("seed", seed), func(t *testing.T) {
-			w := randomRun(t, seed, 400)
+			w := randomRun(t, seed, 250)
 			for fn, n := range w.commits {
 				commits[fn] += n
 			}
@@ -39,7 +39,7 @@ func TestRandomisedInvariant(t *testing.T) {
 	for _, fn := range []string{
 		"ReserveFinancing", "CommitReservation", "CancelReservation", "ExpireReservation",
 		"ReduceClaim", "ReleaseClaim", "TransferClaim", "AttachCover",
-		"ReportPayment", "ConfirmPayment", "RejectPayment",
+		"ReportPayment", "ConfirmPayment", "RejectPayment", "BookHedge", "PublishRate", "PledgeReceivable",
 	} {
 		if commits[fn] == 0 {
 			t.Errorf("%s never committed", fn)
@@ -72,10 +72,12 @@ func randomRun(t *testing.T, seed uint64, steps int) *randomWorld {
 	w.must("ops", "SetConfig", obj{"reservationTtlSeconds": 600, "maxOpenReservations": 3, "rateMaxAgeSeconds": 3600})
 	w.gte["bankA"] = w.issueGuarantee("bankA", 20*lakh, 8000, true)
 	w.gte["bankB"] = w.issueGuarantee("bankB", 6*lakh, 5000, false)
+	w.publishRate("USD", usdRate)
 
 	ops := []func(){
 		w.newInvoice, w.reserve, w.reserve, w.commit, w.commit, w.cancel, w.expire,
 		w.reduce, w.release, w.transfer, w.attach, w.attach, w.report, w.decide, w.race,
+		w.bookHedge, w.bookHedge, w.republish, w.pledge,
 	}
 	for range steps {
 		ops[w.rng.IntN(len(ops))]()
@@ -165,7 +167,12 @@ func (w *randomWorld) newInvoice() {
 	if unpaid >= 5 {
 		return
 	}
-	out, ok := w.try("msme", "RegisterReceivable", w.invoiceReq((1+w.rng.Int64N(10))*lakh))
+	// One in three is an export invoice in dollars.
+	req, purposes := w.invoiceReq((1+w.rng.Int64N(10))*lakh), []model.ClaimType{model.ClaimFinancing, model.ClaimPledge}
+	if w.rng.IntN(3) == 0 {
+		req, purposes = w.usdInvoiceReq((1+w.rng.Int64N(50))*1_000*usd), []model.ClaimType{model.ClaimFinancing, model.ClaimPledge, model.ClaimHedge}
+	}
+	out, ok := w.try("msme", "RegisterReceivable", req)
 	if !ok {
 		return
 	}
@@ -173,9 +180,31 @@ func (w *randomWorld) newInvoice() {
 	w.try("buyer", "AcceptReceivable", obj{"receivableId": id})
 	for _, l := range lenders {
 		if w.rng.IntN(4) > 0 { // usually, not always, consent
-			w.consent(id, l, model.ClaimFinancing)
+			w.consent(id, l, purposes...)
 		}
 	}
+}
+
+func (w *randomWorld) pledge() {
+	if r, ok := w.invoice(); ok {
+		w.try(w.lender(), "PledgeReceivable", obj{"receivableId": r.ID, "amount": w.amount(r.Eligible.Available())})
+	}
+}
+
+func (w *randomWorld) bookHedge() {
+	if r, ok := w.invoice(); ok {
+		open := int64(0)
+		if r.FXExposure != nil {
+			open = r.FXExposure.Available()
+		}
+		w.try(w.lender(), "BookHedge", obj{"receivableId": r.ID, "amount": w.amount(open)})
+	}
+}
+
+// republish attests a slightly moved USD rate, now; between republishes the
+// rate may go stale and hedges and export registrations are refused.
+func (w *randomWorld) republish() {
+	w.try("rates", "PublishRate", obj{"ccy": "USD", "rateMicros": usdRate - 500_000 + w.rng.Int64N(1_000_000), "asOf": model.Stamp(w.now)})
 }
 
 func (w *randomWorld) reserve() {
