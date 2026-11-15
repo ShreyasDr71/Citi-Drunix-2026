@@ -51,7 +51,7 @@ function invoiceTable(s, rows, onPick, selected) {
       h('td', {}, r.invoiceNo || r.id, h('div', { class: 'small muted' }, r.invoiceNo ? r.id : '')),
       h('td', {}, `${nameOf(s, r.supplier)} → ${nameOf(s, r.buyer)}`),
       h('td', { class: 'num' }, amt(r.amt)),
-      h('td', {}, r.dueDate),
+      h('td', { class: 'nw' }, r.dueDate),
       h('td', {}, status(r.status), r.pendingEvidence ? h('div', { class: 'small' }, 'payment reported') : null),
       h('td', {}, capBar(r, s.claims), r.status === 'ACCEPTED' ? h('div', { class: 'small muted' }, `${money(r.available, r.amt.ccy)} available`) : null)))));
 }

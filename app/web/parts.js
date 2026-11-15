@@ -30,8 +30,8 @@ export function legend() {
     h('span', {}, h('i', { style: { background: 'var(--seg-rsv)' } }), 'Reserved'),
     h('span', {}, h('i', { style: { background: 'var(--seg-plg)' } }), 'Pledged'),
     h('span', {}, h('i', { style: { background: 'var(--seg-hdg)' } }), 'Hedged'),
-    h('span', {}, h('i', { style: { background: '#a8b0bf' } }), 'Claimed by others (not shared)'),
-    h('span', {}, h('i', { style: { background: '#fff', border: '1px solid var(--ink)' } }), 'Available'));
+    h('span', {}, h('i', { style: { background: '#a3afb9' } }), 'Claimed by others (not shared)'),
+    h('span', {}, h('i', { style: { background: 'var(--card)', border: '1px solid var(--rule-2)' } }), 'Available'));
 }
 
 // outcome renders one write's result: the stamp, the code and its reason,
