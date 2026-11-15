@@ -395,10 +395,7 @@ func TestTransferBlockedWhilePaymentPending(t *testing.T) {
 	w := newWorld(t)
 	id := w.acceptedInvoice("bankA", "bankB")
 	cl := w.active("bankA", id, ask6L)
-	// Payment evidence arrives in step 6; set the pending marker directly.
-	r := w.receivable(id)
-	r.PendingEvidence = "EVD-TEST"
-	setRaw(t, w, model.ReceivableKey(ws, id), r)
+	w.reportPayment(id, "bankA")
 	w.refused(codes.SettlementPending, "bankA", "TransferClaim", obj{"claimId": cl, "to": "bankB"})
 	w.refused(codes.SettlementPending, "bankB", "ReserveFinancing", obj{"receivableId": id, "amount": 1})
 }
@@ -540,25 +537,8 @@ func TestAuditTrailIsComplete(t *testing.T) {
 			t.Fatalf("thin audit event %+v", ae)
 		}
 	}
-	want := "Bootstrap Bootstrap Bootstrap Bootstrap RegisterParticipant RegisterReceivable AcceptReceivable GrantConsent ReserveFinancing CommitReservation"
+	want := "Bootstrap Bootstrap Bootstrap Bootstrap RegisterParticipant RegisterParticipant RegisterReceivable AcceptReceivable GrantConsent ReserveFinancing CommitReservation"
 	if got := strings.Join(fns, " "); got != want {
 		t.Fatalf("trail:\n got %s\nwant %s", got, want)
-	}
-}
-
-// setRaw overwrites a committed record directly, for states later steps
-// will reach through their own functions.
-func setRaw(t *testing.T, w *world, key string, v any) {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx := w.l.NewTx(w.caller("ops", nil), "test")
-	if err := tx.PutState(key, b); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.l.Commit(tx); err != nil {
-		t.Fatal(err)
 	}
 }

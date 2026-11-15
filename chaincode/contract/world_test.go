@@ -16,11 +16,12 @@ import (
 
 // The test world: four organisations on one channel, as on the network.
 //
-//	ops   NetworkMSP  OPERATOR (admin)
-//	msme  TradeMSP    SUPPLIER (admin)   a Pune auto-components maker
-//	buyer TradeMSP    BUYER              its Indian buyer
-//	bankA BankAMSP    LENDER (admin)
-//	bankB BankBMSP    LENDER (admin)
+//	ops       NetworkMSP  OPERATOR (admin)
+//	guarantor NetworkMSP  GUARANTOR          a credit guarantee fund
+//	msme      TradeMSP    SUPPLIER (admin)   a Pune auto-components maker
+//	buyer     TradeMSP    BUYER              its Indian buyer
+//	bankA     BankAMSP    LENDER (admin)
+//	bankB     BankBMSP    LENDER (admin)
 
 const ws = "w1"
 
@@ -47,7 +48,9 @@ type world struct {
 	users  map[string]user
 	claims map[string]bool // every claim ID seen, for the invariant
 	rcvs   map[string]bool
+	gtes   map[string]bool
 	fpSeq  int
+	refSeq int
 }
 
 func newWorld(t *testing.T) *world {
@@ -62,12 +65,14 @@ func newWorld(t *testing.T) *world {
 		users:  map[string]user{},
 		claims: map[string]bool{},
 		rcvs:   map[string]bool{},
+		gtes:   map[string]bool{},
 	}
 	w.bootstrap("ops", "NetworkMSP", model.RoleOperator)
 	w.bootstrap("msme", "TradeMSP", model.RoleSupplier)
 	w.bootstrap("bankA", "BankAMSP", model.RoleLender)
 	w.bootstrap("bankB", "BankBMSP", model.RoleLender)
 	w.register("msme", "buyer", "TradeMSP", model.RoleBuyer, false)
+	w.register("ops", "guarantor", "NetworkMSP", model.RoleGuarantor, false)
 	return w
 }
 
@@ -215,35 +220,99 @@ func (w *world) afterCommit(fn string, o memledger.Outcome) {
 			w.claims[b.ID] = true
 		case model.DocReceivable:
 			w.rcvs[b.ID] = true
+		case model.DocGuarantee:
+			w.gtes[b.ID] = true
 		}
 	}
 	w.checkInvariant()
 }
 
-// checkInvariant: for every invoice, Eligible.Claimed is exactly the sum of
-// its open claims' Outstanding, never above capacity, and the open
-// reservation count matches.
+// checkInvariant is the one rule, checked from the claims' side after every
+// commit: every bucket's Claimed is exactly the sum of the Outstanding of
+// the open claims drawing on it, and never above its capacity. Also:
+//   - an invoice's open-claim index and reservation count match its claims;
+//   - a paid invoice has no open claims;
+//   - cover and its financing claim point at each other, are open together,
+//     have the same holder, and the cover is within the guarantee's ratio.
 func (w *world) checkInvariant() {
 	w.t.Helper()
-	claimed := map[string]int64{}
+	eligible := map[string]int64{}
+	fx := map[string]int64{}
+	cover := map[string]int64{}
+	index := map[string]map[string]bool{}
 	reserved := map[string]int{}
 	for id := range w.claims {
 		cl := w.claim(id)
-		if cl.Status.Open() && cl.Bucket == model.BucketEligible {
-			claimed[cl.ReceivableID] += cl.Outstanding
+		if cl.Outstanding < 0 || cl.Outstanding > cl.Amt.Value {
+			w.t.Fatalf("claim %s outstanding %d of %d", id, cl.Outstanding, cl.Amt.Value)
+		}
+		if !cl.Status.Open() {
+			continue
+		}
+		switch cl.Bucket {
+		case model.BucketEligible:
+			eligible[cl.UnderlyingID] += cl.Outstanding
+		case model.BucketFXExposure:
+			fx[cl.UnderlyingID] += cl.Outstanding
+		case model.BucketCover:
+			cover[cl.UnderlyingID] += cl.Outstanding
+		}
+		if cl.Bucket != model.BucketCover {
+			if index[cl.ReceivableID] == nil {
+				index[cl.ReceivableID] = map[string]bool{}
+			}
+			index[cl.ReceivableID][id] = true
 		}
 		if cl.Status == model.ClaimReserved {
 			reserved[cl.ReceivableID]++
 		}
+		if cl.Type == model.ClaimFinancing && cl.CoverClaimID != "" {
+			cov := w.claim(cl.CoverClaimID)
+			g := w.guarantee(cov.UnderlyingID)
+			if !cov.Status.Open() || cov.CoversClaimID != id || cov.Holder != cl.Holder || cov.HolderMSP != cl.HolderMSP {
+				w.t.Fatalf("claim %s and its cover %s disagree: %+v", id, cov.ID, cov)
+			}
+			if !withinRatio(cov.Outstanding, cl.Outstanding, g.MaxRatioBps) {
+				w.t.Fatalf("cover %s of %d exceeds %d bps of %d", cov.ID, cov.Outstanding, g.MaxRatioBps, cl.Outstanding)
+			}
+		}
+		if cl.Type == model.ClaimCover {
+			if fin := w.claim(cl.CoversClaimID); !fin.Status.Open() || fin.CoverClaimID != id {
+				w.t.Fatalf("cover %s backs %s, which is %s with cover %q", id, fin.ID, fin.Status, fin.CoverClaimID)
+			}
+		}
 	}
 	for id := range w.rcvs {
 		r := w.receivable(id)
-		if r.Eligible.Claimed != claimed[id] || r.Eligible.Claimed > r.Eligible.Capacity || r.Eligible.Claimed < 0 {
-			w.t.Fatalf("invariant broken on %s: bucket %+v, open claims sum %d", id, r.Eligible, claimed[id])
+		checkBucket(w.t, "eligible value of "+id, r.Eligible.Capacity, r.Eligible.Claimed, eligible[id])
+		if r.FXExposure != nil {
+			checkBucket(w.t, "FX exposure of "+id, r.FXExposure.Capacity, r.FXExposure.Claimed, fx[id])
 		}
 		if r.OpenReservations != reserved[id] {
 			w.t.Fatalf("invoice %s counts %d open reservations, has %d", id, r.OpenReservations, reserved[id])
 		}
+		if len(r.OpenClaims) != len(index[id]) {
+			w.t.Fatalf("invoice %s indexes %v, open claims are %v", id, r.OpenClaims, index[id])
+		}
+		for _, c := range r.OpenClaims {
+			if !index[id][c] {
+				w.t.Fatalf("invoice %s indexes %s, which is not open on it", id, c)
+			}
+		}
+		if r.Status == model.RcvPaid && len(index[id]) > 0 {
+			w.t.Fatalf("paid invoice %s still has open claims %v", id, index[id])
+		}
+	}
+	for id := range w.gtes {
+		g := w.guarantee(id)
+		checkBucket(w.t, "cover of "+id, g.Cover.Capacity, g.Cover.Claimed, cover[id])
+	}
+}
+
+func checkBucket(t *testing.T, what string, capacity, claimed, sum int64) {
+	t.Helper()
+	if claimed != sum || claimed > capacity || claimed < 0 {
+		t.Fatalf("invariant broken on %s: capacity %d, claimed %d, open claims sum %d", what, capacity, claimed, sum)
 	}
 }
 
@@ -263,6 +332,60 @@ func (w *world) claim(id string) model.Claim {
 		w.t.Fatalf("claim %s: %v", id, err)
 	}
 	return c
+}
+
+func (w *world) guarantee(id string) model.Guarantee {
+	w.t.Helper()
+	var g model.Guarantee
+	if err := json.Unmarshal(w.l.Committed(model.GuaranteeKey(ws, id)), &g); err != nil {
+		w.t.Fatalf("guarantee %s: %v", id, err)
+	}
+	return g
+}
+
+func (w *world) evidence(id string) model.PaymentEvidence {
+	w.t.Helper()
+	var e model.PaymentEvidence
+	if err := json.Unmarshal(w.l.Committed(model.EvidenceKey(ws, id)), &e); err != nil {
+		w.t.Fatalf("evidence %s: %v", id, err)
+	}
+	return e
+}
+
+// guaranteeReq is a guarantee from "guarantor" for "msme" to beneficiary.
+func (w *world) guaranteeReq(beneficiary string, cover, ratioBps int64, transferable bool) obj {
+	return obj{
+		"msme": "msme", "beneficiary": beneficiary,
+		"amt": obj{"ccy": "INR", "value": cover}, "maxRatioBps": ratioBps,
+		"expiresAt": model.Stamp(w.now.Add(60 * 24 * time.Hour)), "transferable": transferable,
+	}
+}
+
+func (w *world) issueGuarantee(beneficiary string, cover, ratioBps int64, transferable bool) string {
+	w.t.Helper()
+	return w.must("guarantor", "IssueGuarantee", w.guaranteeReq(beneficiary, cover, ratioBps, transferable))["id"].(string)
+}
+
+func (w *world) attachCover(holder, claim, guarantee string, amount int64) string {
+	w.t.Helper()
+	return w.must(holder, "AttachCover", obj{"claimId": claim, "guaranteeId": guarantee, "amount": amount})["id"].(string)
+}
+
+// paymentReq is the buyer's full-value domestic transfer report with a
+// fresh reference.
+func (w *world) paymentReq(rcv, payee string) obj {
+	w.refSeq++
+	r := w.receivable(rcv)
+	return obj{
+		"receivableId": rcv, "payee": payee,
+		"amt":    obj{"ccy": r.Amt.Ccy, "value": r.Amt.Value},
+		"source": model.SourceDomesticTransfer, "refHash": digest(fmt.Sprintf("utr-%d", w.refSeq)),
+	}
+}
+
+func (w *world) reportPayment(rcv, payee string) string {
+	w.t.Helper()
+	return w.must("buyer", "ReportPayment", w.paymentReq(rcv, payee))["id"].(string)
 }
 
 func digest(s string) string {

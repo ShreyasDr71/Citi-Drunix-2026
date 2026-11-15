@@ -14,7 +14,7 @@ import (
 //	     |                           |  \--buyer disputes------^
 //	     \--supplier cancels--> CANCELLED (only with nothing claimed)
 //
-// PAID is reached only through confirmed payment evidence (Sprint 1, step 6).
+// PAID is reached only through confirmed payment evidence (payments.go).
 
 func init() {
 	write("RegisterReceivable", registerReceivable)
@@ -193,6 +193,9 @@ func disputeReceivable(c *Ctx, r ReceivableReq) (any, error) {
 	if rcv.Status != model.RcvAccepted {
 		return nil, codes.New(codes.InvalidState, "only an accepted invoice can be disputed; %s is %s", rcv.ID, rcv.Status)
 	}
+	if rcv.PendingEvidence != "" {
+		return nil, codes.New(codes.SettlementPending, "invoice %s has payment evidence awaiting its payee", rcv.ID)
+	}
 	rcv.Status = model.RcvDisputed
 	c.Say("%s disputed invoice %s; new claims are frozen", c.Actor.ID, rcv.ID)
 	return rcv, c.update(model.ReceivableKey(c.WS, rcv.ID), rcv)
@@ -218,6 +221,9 @@ func cancelReceivable(c *Ctx, r ReceivableReq) (any, error) {
 	}
 	if rcv.Status != model.RcvRegistered && rcv.Status != model.RcvAccepted {
 		return nil, codes.New(codes.CancelNotPermitted, "invoice %s is %s", rcv.ID, rcv.Status)
+	}
+	if rcv.PendingEvidence != "" {
+		return nil, codes.New(codes.SettlementPending, "invoice %s", rcv.ID)
 	}
 	if encumbered(rcv) {
 		return nil, codes.New(codes.HasEncumbrances, "invoice %s", rcv.ID)

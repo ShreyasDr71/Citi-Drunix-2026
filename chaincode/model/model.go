@@ -176,6 +176,12 @@ type Receivable struct {
 
 	// OpenReservations counts RESERVED claims, capped by Config (B9).
 	OpenReservations int `json:"openReservations"`
+	// OpenClaims lists the IDs of open claims drawing on this invoice's own
+	// buckets (not guarantee cover, which is reached through the financing
+	// claim). Chaincode does point reads only (E6), so this index is how
+	// confirmed payment evidence finds every claim to release in one
+	// transaction (B7). IDs are opaque; claim details stay need-to-know.
+	OpenClaims []string `json:"openClaims,omitempty"`
 	// PendingEvidence is the ID of unconfirmed payment evidence, if any.
 	PendingEvidence string `json:"pendingEvidence,omitempty"`
 }
@@ -301,6 +307,8 @@ type Claim struct {
 	// ExternalRef is optional evidence of the claim outside the network,
 	// e.g. a CERSAI filing or TReDS factoring-unit reference (digest only).
 	ExternalRef string `json:"externalRef,omitempty"`
+	// EvidenceID is the confirmed payment evidence that closed the claim.
+	EvidenceID string `json:"evidenceId,omitempty"`
 }
 
 // ReductionReason is why a holder reduced or released a claim.
@@ -389,6 +397,11 @@ type PaymentEvidence struct {
 	// RefHash is the keyed hash of the rail's reference (UTR, UETR, ...).
 	RefHash string         `json:"refHash"`
 	Status  EvidenceStatus `json:"status"`
+	// ResolvedAt is when the payee confirmed or rejected it (RFC 3339).
+	ResolvedAt string `json:"resolvedAt,omitempty"`
+	// Closed lists the claims (including guarantee cover) closed on
+	// confirmation, in the order they were closed.
+	Closed []string `json:"closed,omitempty"`
 }
 
 // PaymentRef reserves a payment reference so it is used once (B6). Its ID

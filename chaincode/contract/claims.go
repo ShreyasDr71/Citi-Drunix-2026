@@ -20,10 +20,12 @@ import (
 //	ACTIVE --ReduceClaim--> ACTIVE (smaller) / RELEASED (to zero)
 //	ACTIVE --ReleaseClaim--> RELEASED
 //	ACTIVE --TransferClaim--> ACTIVE under a new holder
+//	RESERVED / ACTIVE --ConfirmPayment--> CANCELLED / SETTLED (payments.go)
 //
 // Every move into or out of an open state draws or returns value in the
-// invoice's eligible bucket in the same transaction, so the bucket's
-// Claimed is always the sum of its open claims' Outstanding.
+// claim's bucket in the same transaction, so a bucket's Claimed is always
+// the sum of its open claims' Outstanding. The same functions reduce and
+// release guarantee cover (COVER claims, guarantees.go).
 
 func init() {
 	write("ReserveFinancing", reserveFinancing)
@@ -82,6 +84,7 @@ func reserveFinancing(c *Ctx, r ReserveReq) (any, error) {
 	rcv.OpenReservations++
 
 	id := model.NewID("CLM", c.TxID, "financing")
+	rcv.OpenClaims = append(rcv.OpenClaims, id)
 	cl := model.Claim{
 		Type:         model.ClaimFinancing,
 		UnderlyingID: rcv.ID,
@@ -266,6 +269,7 @@ func (c *Ctx) closeReservation(cl *model.Claim, to model.ClaimStatus) error {
 		return codes.New(codes.Internal, "bucket out of step: %v", err)
 	}
 	rcv.OpenReservations--
+	dropOpen(rcv, cl.ID)
 	cl.Status, cl.ExpiresAt = to, ""
 	if err := c.update(model.ClaimKey(c.WS, cl.ID), cl); err != nil {
 		return err
@@ -296,6 +300,8 @@ func reduceClaim(c *Ctx, r ReduceReq) (any, error) {
 		if err := noCover(cl); err != nil {
 			return nil, err
 		}
+	} else if err := c.coverStillFits(cl, cl.Outstanding-r.Amount); err != nil {
+		return nil, err
 	}
 	c.Say("%s reduced claim %s by %d (%s)", c.Actor.ID, cl.ID, r.Amount, r.Reason)
 	return cl, c.returnValue(cl, r.Amount, r.Reason)
@@ -321,6 +327,8 @@ func releaseClaim(c *Ctx, r ReleaseReq) (any, error) {
 }
 
 // activeHeld loads an ACTIVE claim the caller holds, checking the reason.
+// While payment evidence is pending on the invoice the claim is frozen, so
+// who the payment is owed to cannot change under the payee (B6).
 func (c *Ctx) activeHeld(r ClaimReq, reason model.ReductionReason) (*model.Claim, error) {
 	if !slices.Contains(model.ReductionReasons, reason) {
 		return nil, codes.New(codes.BadRequest, "reason must be one of %v", model.ReductionReasons)
@@ -332,37 +340,75 @@ func (c *Ctx) activeHeld(r ClaimReq, reason model.ReductionReason) (*model.Claim
 	if cl.Status != model.ClaimActive {
 		return nil, codes.New(codes.InvalidState, "claim %s is %s, not ACTIVE", cl.ID, cl.Status)
 	}
+	rcv, err := c.receivable(cl.ReceivableID)
+	if err != nil {
+		return nil, err
+	}
+	if rcv.PendingEvidence != "" {
+		return nil, codes.New(codes.SettlementPending, "invoice %s", rcv.ID)
+	}
 	return cl, nil
 }
 
-// noCover refuses to close a claim that still has guarantee cover attached:
-// cover is released with it only through payment evidence (step 6).
+// noCover refuses to close a financing claim that still has guarantee
+// cover attached: release the cover first, or let payment evidence close
+// both together.
 func noCover(cl *model.Claim) error {
 	if cl.CoverClaimID != "" {
-		return codes.New(codes.HasEncumbrances, "claim %s has guarantee cover %s attached", cl.ID, cl.CoverClaimID)
+		return codes.New(codes.HasEncumbrances, "claim %s has guarantee cover %s attached; release the cover first", cl.ID, cl.CoverClaimID)
 	}
 	return nil
 }
 
-// returnValue reduces a claim and returns the value to its invoice; at zero
-// the claim is RELEASED.
+// returnValue reduces a claim and returns the value to the bucket it draws
+// on; at zero the claim is RELEASED and leaves its bucket's index.
 func (c *Ctx) returnValue(cl *model.Claim, amount int64, reason model.ReductionReason) error {
+	cl.Outstanding -= amount
+	cl.ReductionReason = reason
+	released := cl.Outstanding == 0
+	if released {
+		cl.Status = model.ClaimReleased
+	}
+	if cl.Bucket == model.BucketCover {
+		return c.returnCover(cl, amount, released)
+	}
 	rcv, err := c.receivable(cl.ReceivableID)
 	if err != nil {
 		return err
 	}
-	if err := rcv.Eligible.Release(amount); err != nil {
+	b, err := bucketOf(rcv, cl.Bucket)
+	if err != nil {
+		return err
+	}
+	if err := b.Release(amount); err != nil {
 		return codes.New(codes.Internal, "bucket out of step: %v", err)
 	}
-	cl.Outstanding -= amount
-	cl.ReductionReason = reason
-	if cl.Outstanding == 0 {
-		cl.Status = model.ClaimReleased
+	if released {
+		dropOpen(rcv, cl.ID)
 	}
 	if err := c.update(model.ClaimKey(c.WS, cl.ID), cl); err != nil {
 		return err
 	}
 	return c.update(model.ReceivableKey(c.WS, rcv.ID), rcv)
+}
+
+// bucketOf returns the receivable's bucket a claim draws on.
+func bucketOf(rcv *model.Receivable, kind model.BucketKind) (*rules.Bucket, error) {
+	switch {
+	case kind == model.BucketEligible:
+		return &rcv.Eligible, nil
+	case kind == model.BucketFXExposure && rcv.FXExposure != nil:
+		return rcv.FXExposure, nil
+	}
+	return nil, codes.New(codes.Internal, "invoice %s has no %s bucket", rcv.ID, kind)
+}
+
+// dropOpen removes a claim from the invoice's open-claim index.
+func dropOpen(rcv *model.Receivable, id string) {
+	rcv.OpenClaims = slices.DeleteFunc(rcv.OpenClaims, func(x string) bool { return x == id })
+	if len(rcv.OpenClaims) == 0 {
+		rcv.OpenClaims = nil
+	}
 }
 
 type TransferReq struct {
@@ -380,6 +426,9 @@ func transferClaim(c *Ctx, r TransferReq) (any, error) {
 	if cl.Status != model.ClaimActive {
 		return nil, codes.New(codes.InvalidState, "claim %s is %s, not ACTIVE", cl.ID, cl.Status)
 	}
+	if cl.Type == model.ClaimCover {
+		return nil, codes.New(codes.InvalidState, "cover %s moves only with the financing claim it backs", cl.ID)
+	}
 	if r.To == c.Actor.ID {
 		return nil, codes.New(codes.BadRequest, "claim %s is already yours", cl.ID)
 	}
@@ -387,9 +436,20 @@ func transferClaim(c *Ctx, r TransferReq) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Cover attached to the claim moves with it, in the same transaction,
+	// if its guarantee allows that; otherwise the claim cannot move.
+	var cover *model.Claim
 	if cl.CoverClaimID != "" {
-		// Guarantee transferability is checked with cover (step 6).
-		return nil, codes.New(codes.GuaranteeNotTransferable, "claim %s has cover attached", cl.ID)
+		if cover, err = c.claim(cl.CoverClaimID, codes.ClaimNotFound); err != nil {
+			return nil, err
+		}
+		g, err := c.guarantee(cover.UnderlyingID)
+		if err != nil {
+			return nil, err
+		}
+		if !g.Transferable {
+			return nil, codes.New(codes.GuaranteeNotTransferable, "claim %s is backed by guarantee %s", cl.ID, g.ID)
+		}
 	}
 	rcv, err := c.receivable(cl.ReceivableID)
 	if err != nil {
@@ -409,6 +469,13 @@ func transferClaim(c *Ctx, r TransferReq) (any, error) {
 	// records its own with SetClaimTerms.
 	cl.TermsHash = ""
 	c.Say("%s transferred claim %s to %s", from, cl.ID, to.ID)
+	if cover != nil {
+		cover.Holder, cover.HolderMSP, cover.TermsHash = to.ID, to.MSPID, ""
+		if err := c.update(model.ClaimKey(c.WS, cover.ID), cover); err != nil {
+			return nil, err
+		}
+		c.Say("%s transferred claim %s, with its guarantee cover %s, to %s", from, cl.ID, cover.ID, to.ID)
+	}
 	return cl, c.update(model.ClaimKey(c.WS, cl.ID), cl)
 }
 
@@ -474,8 +541,9 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// readClaim shows a claim to its holder and the invoice's supplier only;
-// other lenders see the invoice's available value, not who holds what (L1).
+// readClaim shows a claim to its holder, the invoice's supplier and, for
+// cover, its guarantor only; other lenders see the invoice's available
+// value, not who holds what (L1).
 func readClaim(c *Ctx, r ClaimReq) (any, error) {
 	cl, err := c.claim(r.ClaimID, codes.ClaimNotFound)
 	if err != nil {
@@ -488,10 +556,19 @@ func readClaim(c *Ctx, r ClaimReq) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if rcv.Supplier != c.Actor.ID {
-		return nil, codes.New(codes.NotAParty, "claim %s", cl.ID)
+	if rcv.Supplier == c.Actor.ID {
+		return cl, nil
 	}
-	return cl, nil
+	if cl.Bucket == model.BucketCover {
+		g, err := c.guarantee(cl.UnderlyingID)
+		if err != nil {
+			return nil, err
+		}
+		if g.Guarantor == c.Actor.ID {
+			return cl, nil
+		}
+	}
+	return nil, codes.New(codes.NotAParty, "claim %s", cl.ID)
 }
 
 // readTerms returns a claim's private terms to members of the holder's
