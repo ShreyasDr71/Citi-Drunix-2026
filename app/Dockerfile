@@ -9,10 +9,13 @@ COPY chaincode ./chaincode
 COPY app ./app
 WORKDIR /src/app
 RUN go test -mod=vendor ./... && go build -mod=vendor -trimpath -ldflags="-s -w" -o /out/jaal-app .
+# Licence texts of the vendored modules travel with the binary.
+RUN mkdir -p /out/licenses && find vendor -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'COPYING*' \) -exec cp --parents {} /out/licenses/ \;
 
 FROM debian:bookworm-slim
 RUN useradd -u 10001 -M -s /usr/sbin/nologin app && mkdir -p /data && chown 10001:10001 /data
 COPY --from=build /out/jaal-app /usr/local/bin/jaal-app
+COPY --from=build /out/licenses /licenses
 USER 10001
 VOLUME /data
 EXPOSE 8080

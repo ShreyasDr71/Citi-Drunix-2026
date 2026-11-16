@@ -16,6 +16,8 @@ AGENTS.md
 docs/superpowers/
 
 # Build output
+__pycache__/
+*.pyc
 bin/
 dist/
 *.exe

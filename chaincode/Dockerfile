@@ -6,10 +6,13 @@ WORKDIR /src
 ENV CGO_ENABLED=0
 COPY . .
 RUN go test -mod=vendor ./... && go build -mod=vendor -trimpath -ldflags="-s -w" -o /out/jaal-cc .
+# Licence texts of the vendored modules travel with the binary.
+RUN mkdir -p /out/licenses && find vendor -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'COPYING*' \) -exec cp --parents {} /out/licenses/ \;
 
 FROM debian:bookworm-slim
 RUN useradd -u 10001 -M -s /usr/sbin/nologin cc
 COPY --from=build /out/jaal-cc /usr/local/bin/jaal-cc
+COPY --from=build /out/licenses /licenses
 USER 10001
 EXPOSE 9999
 # network-setup computes the package ID and shares it on the /network volume.

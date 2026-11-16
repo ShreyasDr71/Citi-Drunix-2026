@@ -1,0 +1,21 @@
+# Brings Capital Jaal up at boot, so a stopped server only needs starting.
+# Install (the repository is expected at /home/ubuntu/capitaljaal):
+#
+#   sudo cp deploy/capitaljaal.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable capitaljaal
+[Unit]
+Description=Capital Jaal
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=ubuntu
+WorkingDirectory=/home/ubuntu/capitaljaal
+ExecStart=/home/ubuntu/capitaljaal/deploy/up.sh
+TimeoutStartSec=1800
+
+[Install]
+WantedBy=multi-user.target

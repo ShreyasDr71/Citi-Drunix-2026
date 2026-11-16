@@ -19,6 +19,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,11 @@ type Config struct {
 	Peers map[string][]string
 	// MaxWorkspacesPerHour limits new workspaces per client address.
 	MaxWorkspacesPerHour int
+	// WritesPerMinute limits POST requests per client address that arrive
+	// through the reverse proxy (public traffic). Zero means no limit.
+	// Requests made straight to the app's port, which is published on
+	// loopback only, are the operator's and are never limited.
+	WritesPerMinute int
 }
 
 // Server is the API.
@@ -62,6 +68,13 @@ type Server struct {
 	seeding map[string]*progress
 	limits  map[string][]time.Time
 	wsLocks map[string]*sync.Mutex
+	buckets map[string]*bucket
+}
+
+// bucket is one client address's write allowance (a token bucket).
+type bucket struct {
+	tokens float64
+	seen   time.Time
 }
 
 // New builds the server. ui may be nil (API only).
@@ -71,7 +84,8 @@ func New(cfg Config, led Ledger, db *state.DB, off *offledger.Store, ui fs.FS) *
 	}
 	return &Server{cfg: cfg, led: led, db: db, off: off, ui: ui,
 		seedSlots: make(chan struct{}, 3),
-		seeding:   map[string]*progress{}, limits: map[string][]time.Time{}, wsLocks: map[string]*sync.Mutex{}}
+		seeding:   map[string]*progress{}, limits: map[string][]time.Time{}, wsLocks: map[string]*sync.Mutex{},
+		buckets: map[string]*bucket{}}
 }
 
 // Handler is every route.
@@ -102,7 +116,50 @@ func (s *Server) Handler() http.Handler {
 			files.ServeHTTP(w, r)
 		}))
 	}
-	return secure(m)
+	return secure(s.limitWrites(m))
+}
+
+// limitWrites applies the per-address write limit to public POST requests:
+// the allowance refills at WritesPerMinute and holds at most one minute's
+// worth. A refused request gets 429 and a Retry-After header.
+func (s *Server) limitWrites(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.WritesPerMinute > 0 && r.Method == http.MethodPost && r.Header.Get("X-Forwarded-For") != "" {
+			if wait := s.spend(clientAddr(r), time.Now()); wait > 0 {
+				w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
+				fail(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many writes from this address; try again shortly")
+				return
+			}
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// spend takes one write from addr's allowance. It returns zero if the write
+// may proceed, or how long until the next one may.
+func (s *Server) spend(addr string, now time.Time) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	limit := float64(s.cfg.WritesPerMinute)
+	if len(s.buckets) > 10000 { // forget idle addresses
+		for a, b := range s.buckets {
+			if now.Sub(b.seen) > time.Minute {
+				delete(s.buckets, a)
+			}
+		}
+	}
+	b, ok := s.buckets[addr]
+	if !ok {
+		b = &bucket{tokens: limit, seen: now}
+		s.buckets[addr] = b
+	}
+	b.tokens = min(limit, b.tokens+now.Sub(b.seen).Minutes()*limit)
+	b.seen = now
+	if b.tokens < 1 {
+		return time.Duration((1 - b.tokens) / limit * float64(time.Minute))
+	}
+	b.tokens--
+	return 0
 }
 
 // secure adds security headers and a body limit to every response.

@@ -9,11 +9,16 @@ network, in a fresh workspace:
      off-ledger documents and erasure, audit and the rejected-attempt log.
   3. Contested pairs: N invoices, each raced by BankA and BankB at once.
      Exactly one wins each race, and nothing is ever over-claimed.
-  4. Failure test: stop one Raft orderer; writes must still commit.
+  4. Failure tests: stop one Raft orderer, then one Validation Service;
+     writes must still commit.
+  5. Latency: the timings of every committed write in this run.
 
 Standard library only. Exit status 0 means every check passed.
 
   python3 verify.py [--url URL] [--pairs 20] [--no-failure]
+
+The failure tests run "docker compose", so run them from the directory (and
+with the Compose files) the network was started with.
 """
 import argparse
 import concurrent.futures as cf
@@ -27,6 +32,7 @@ from datetime import date, datetime, timedelta, timezone
 
 LAKH = 100_000 * 100
 results = []
+timings = []  # one dict of millisecond timings per committed write
 
 
 def check(name, ok, detail=""):
@@ -59,7 +65,10 @@ class API:
         return json.loads(text) if text else {}
 
     def tx(self, who, fn, req, **extra):
-        return self.call("POST", f"/api/tx/{fn}", {"as": who, "req": req, **extra})
+        r = self.call("POST", f"/api/tx/{fn}", {"as": who, "req": req, **extra})
+        if r.get("outcome") == "COMMITTED":
+            timings.append({k: r.get(k, 0) for k in ("endorseMs", "commitMs", "visibleMs", "allVisibleMs")})
+        return r
 
     def snap(self, who):
         return self.call("GET", f"/api/snapshot?as={who}")
@@ -235,9 +244,13 @@ def contested(api, n):
     check("all four organisations' databases are in step", max(heights.values()) - min(heights.values()) <= 1, json.dumps(heights))
 
 
+def compose(*args):
+    return subprocess.run(["docker", "compose", *args], capture_output=True, text=True)
+
+
 def failure(api):
     print("Failure test: one orderer down")
-    stop = subprocess.run(["docker", "compose", "stop", "orderer2.jaal.test"], capture_output=True, text=True)
+    stop = compose("stop", "orderer2.jaal.test")
     if not check("stopped orderer2", stop.returncode == 0, stop.stderr.strip()):
         return
     try:
@@ -249,8 +262,39 @@ def failure(api):
         r = api.tx("bankA", "ReserveFinancing", {"receivableId": rid, "amount": LAKH})
         check(f"writes still commit with one orderer down ({time.time() - t0:.1f}s)", r.get("outcome") == "COMMITTED", outcome(r))
     finally:
-        start = subprocess.run(["docker", "compose", "start", "orderer2.jaal.test"], capture_output=True, text=True)
+        start = compose("start", "orderer2.jaal.test")
         check("restarted orderer2", start.returncode == 0, start.stderr.strip())
+
+
+def validation_failure(api):
+    print("Failure test: one Validation Service down in every organisation")
+    services = [f"vscc1-{org}" for org in ("banka", "bankb", "trade", "network")]
+    stop = compose("stop", *services)
+    if not check("stopped one of two Validation Services per organisation", stop.returncode == 0, stop.stderr.strip()):
+        return
+    try:
+        time.sleep(3)
+        t0 = time.time()
+        rid = new_invoice(api, "F2", consents=("bankA",))
+        r = api.tx("bankA", "ReserveFinancing", {"receivableId": rid, "amount": LAKH})
+        check(f"writes still commit on the remaining Validation Services ({time.time() - t0:.1f}s)", r.get("outcome") == "COMMITTED", outcome(r))
+        heights = {o["msp"]: o["height"] for o in api.call("GET", "/api/network")["orgs"]}
+        check("all four organisations still commit in step", max(heights.values()) - min(heights.values()) <= 1, json.dumps(heights))
+    finally:
+        start = compose("start", *services)
+        check("restarted the Validation Services", start.returncode == 0, start.stderr.strip())
+
+
+def latency():
+    if not timings:
+        return
+    print(f"Latency of {len(timings)} committed writes (ms)")
+    labels = {"endorseMs": "endorsement", "commitMs": "ordering to validated commit",
+              "visibleMs": "then: caller's database shows it", "allVisibleMs": "then: all four databases show it"}
+    for key, label in labels.items():
+        v = sorted(t[key] for t in timings)
+        pick = lambda q: v[min(len(v) - 1, int(q * len(v)))]
+        print(f"  {label:<40} median {pick(0.5):>6}  p95 {pick(0.95):>6}  max {v[-1]:>6}")
 
 
 def main():
@@ -270,6 +314,8 @@ def main():
         contested(api, args.pairs)
         if not args.no_failure:
             failure(api)
+            validation_failure(api)
+    latency()
     failed = [r for r in results if not r[1]]
     print(f"\n{len(results) - len(failed)}/{len(results)} checks passed in {time.time() - t0:.0f}s")
     return 1 if failed else 0

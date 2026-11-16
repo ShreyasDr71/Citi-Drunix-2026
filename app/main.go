@@ -9,6 +9,7 @@
 //	CHANNEL       channel name (default jaal)
 //	CHAINCODE     chaincode name (default jaal)
 //	DOMAIN        organisation domain (default jaal.test)
+//	WRITES_PER_MINUTE  write limit per public client address (default 0: none)
 package main
 
 import (
@@ -20,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -104,9 +106,14 @@ func main() {
 		log.Fatalf("off-ledger store: %v", err)
 	}
 
+	writesPerMinute, err := strconv.Atoi(env("WRITES_PER_MINUTE", "0"))
+	if err != nil || writesPerMinute < 0 {
+		log.Fatalf("WRITES_PER_MINUTE must be a non-negative whole number")
+	}
+
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.New(api.Config{Orderers: orderers, Peers: peers}, fab, db, off, UI()).Handler(),
+		Handler:           api.New(api.Config{Orderers: orderers, Peers: peers, WritesPerMinute: writesPerMinute}, fab, db, off, UI()).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

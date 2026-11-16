@@ -1,0 +1,18 @@
+# Pull prebuilt images instead of building on the server (images.yml pushes
+# them). Used on top of the other Compose files when JAAL_IMAGE_PREFIX is set:
+#
+#   JAAL_IMAGE_PREFIX=ghcr.io/<owner>/<repo> JAAL_TAG=<commit> deploy/up.sh
+
+services:
+  network-init:
+    image: ${JAAL_IMAGE_PREFIX:?}/tools:${JAAL_TAG:-latest}
+    build: !reset null
+  network-setup:
+    image: ${JAAL_IMAGE_PREFIX:?}/tools:${JAAL_TAG:-latest}
+    pull_policy: missing
+  jaal-cc:
+    image: ${JAAL_IMAGE_PREFIX:?}/chaincode:${JAAL_TAG:-latest}
+    build: !reset null
+  app:
+    image: ${JAAL_IMAGE_PREFIX:?}/app:${JAAL_TAG:-latest}
+    build: !reset null

@@ -1,0 +1,11 @@
+# Capital Jaal's public front door: HTTPS with an automatic certificate, in
+# front of the app. JAAL_SITE is the public hostname (deploy/up.sh derives
+# one from the server's public address when none is configured).
+{$JAAL_SITE} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy app:8080 {
+		# Demo Mode streams its steps; pass them through as they happen.
+		flush_interval -1
+	}
+}

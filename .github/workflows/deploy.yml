@@ -1,0 +1,92 @@
+name: deploy
+
+# Manual deploy to the demo server. No SSH and no stored cloud keys: GitHub
+# signs in to AWS with OIDC, starts the instance if it is stopped, and runs
+# deploy/up.sh there through SSM Run Command, pulling the images that
+# images.yml pushed. One-time setup is in docs/DEPLOY.md.
+#
+# Repository variables: AWS_DEPLOY_ROLE_ARN, AWS_REGION, JAAL_INSTANCE_ID.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: image tag (a commit hash that images.yml has built, or latest)
+        default: latest
+      stop_after:
+        description: stop the instance once the deploy is verified
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+  packages: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      INSTANCE: ${{ vars.JAAL_INSTANCE_ID }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: start the instance
+        run: |
+          aws ec2 start-instances --instance-ids "$INSTANCE" >/dev/null
+          aws ec2 wait instance-running --instance-ids "$INSTANCE"
+          for i in $(seq 1 60); do
+            ping=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE" \
+              --query 'InstanceInformationList[0].PingStatus' --output text)
+            [ "$ping" = Online ] && exit 0
+            sleep 5
+          done
+          echo "the instance did not come online in SSM"; exit 1
+
+      - name: deploy through SSM
+        env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+          bundle=$(tar -czf - docker-compose.yml docker-compose.deploy.yml docker-compose.images.yml deploy | base64 -w0)
+          # The registry token is this job's own and expires when the job ends.
+          params=$(jq -n --arg bundle "$bundle" --arg prefix "$prefix" --arg tag "$TAG" --arg actor "$GH_ACTOR" --arg token "$GH_TOKEN" '{
+            executionTimeout: ["1800"],
+            commands: [
+              "set -eu",
+              "install -d -o ubuntu -g ubuntu /home/ubuntu/capitaljaal",
+              "echo \($bundle) | base64 -d | tar -xzf - -C /home/ubuntu/capitaljaal",
+              "chown -R ubuntu:ubuntu /home/ubuntu/capitaljaal",
+              "chmod +x /home/ubuntu/capitaljaal/deploy/up.sh",
+              "printf \"JAAL_IMAGE_PREFIX=%s\nJAAL_TAG=%s\n\" \($prefix) \($tag) > /etc/capitaljaal.env",
+              "cp /home/ubuntu/capitaljaal/deploy/capitaljaal.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable capitaljaal",
+              "echo \($token) | sudo -u ubuntu docker login ghcr.io -u \($actor) --password-stdin",
+              "rc=0; sudo -u ubuntu /home/ubuntu/capitaljaal/deploy/up.sh || rc=$?; sudo -u ubuntu docker logout ghcr.io; exit $rc"
+            ]}')
+          cmd=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+            --comment "capital jaal deploy $TAG" --parameters "$params" --query Command.CommandId --output text)
+          echo "command $cmd"
+          status=Pending
+          for i in $(seq 1 200); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$cmd" --instance-id "$INSTANCE" --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Success|Failed|Cancelled|TimedOut) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$cmd" --instance-id "$INSTANCE" \
+            --query '[StandardOutputContent,StandardErrorContent]' --output text | tail -n 40
+          [ "$status" = Success ]
+
+      - name: stop the instance
+        if: ${{ inputs.stop_after }}
+        run: aws ec2 stop-instances --instance-ids "$INSTANCE" >/dev/null

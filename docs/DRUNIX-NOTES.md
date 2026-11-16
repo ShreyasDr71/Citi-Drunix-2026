@@ -1,6 +1,6 @@
 # Running on Drunix v1.0.0: what we measured
 
-Everything here was observed on this repository's network: 4 organisations, 3 Raft orderers, and 29 containers on Docker Desktop. Reproduce it with `make up && make smoke`. Drunix itself is unmodified.
+Everything here was observed on this repository's network: 4 organisations, 3 Raft orderers, and 29 containers. Findings 1 to 13 were first seen on Docker Desktop; findings 14 to 16 and the second memory table come from the demo server (AWS Mumbai, 2 vCPUs, 8 GiB) on 16 November 2026. Reproduce with `make up && make smoke`, and `python3 verify.py --pairs 1000`. Drunix itself is unmodified.
 
 ## Network shape
 
@@ -32,6 +32,9 @@ The ordering service is 3 Raft orderers.
 | 11 | **Each org's Lite Peer reads its own org's state, and orgs commit independently.** Right after a commit is visible in the caller's database, another org's endorser can still read the old state (`RESERVATION_NOT_FOUND` on a claim just created). | Live seed: reserve then commit, back to back. | The API returns `COMMITTED` only once the caller's own database shows the transaction, then also waits for the other three (`allVisibleMs`, usually under 10 ms more). |
 | 12 | **Ordering can fail briefly when an orderer stops.** The first submission after stopping one orderer failed with an unreachable node. | `verify.py` failure test. | The API resends the same signed transaction to ordering (up to 5 times, with backoff). It has the same ID, so it can commit at most once. With one orderer down, writes then commit. |
 | 13 | **About 2.1 s from submission to validated commit, per transaction.** Peers commit a block in 0.1 to 0.2 s; the rest is ordering (0.5 s block cut), delivery and validation through the Validation Service. Endorsement takes about 20 ms (about 200 ms with private data). | Demo Mode timings, peer logs. | Shown honestly in every result. Seeding a workspace takes about 25 s because steps run in parallel where they touch different records. |
+| 14 | **A stopped Validation Service does not stop commits.** With one of the two instances stopped in every organisation at once, the Committing Peers kept validating through the remaining instance. | `verify.py` failure test on the server: an invoice registered, accepted, consented and reserved (4 writes) in 8.6 s, all four organisations in step. | Two instances per organisation are kept, and the test runs in `verify.py`. Stopping both was not tested. |
+| 15 | **Cross-organisation races always have exactly one winner.** BankA and BankB each reserve against the same invoice at the same instant, through their own Lite Peers. | 1,000 of 1,000 races on the server: one `COMMITTED`, one `MVCC_READ_CONFLICT`; no invoice over-claimed in any organisation's database. | This is scenario A. The loser's retry is refused by the rule (`INSUFFICIENT_AVAILABLE`). |
+| 16 | **Latency under load matches finding 13.** Across 4,014 committed writes with up to eight in flight: endorsement 179 ms median (276 ms at the 95th percentile); ordering to validated commit 2,077 ms (2,131 ms); then 4 ms until the caller's database shows it and 99 ms until all four do. | `verify.py --pairs 1000` latency summary. | The time from ordering to validated commit barely moves with load, so it is set by the pipeline, not by our chaincode. Throughput was not measured. |
 
 ## Memory (finding 9)
 
@@ -49,3 +52,18 @@ Measured after a full smoke run, with the network idle:
 | **All 29 containers** | | **3,560 MiB (3.48 GiB)** |
 
 This fits an 8 GB server with headroom for the app, so the 4-organisation layout is kept.
+
+On the demo server, measured right after the 1,000-pair run (about 4,000 transactions on the ledger):
+
+| Component | Total |
+|---|---|
+| YugabyteDB (4) | 1,871 MiB |
+| Committing Peers (4) | 331 MiB |
+| Lite Peers (4) | 322 MiB |
+| Orderers (3) | 154 MiB |
+| Validation Services (8) | 118 MiB |
+| KeyDB (4) | 39 MiB |
+| App, chaincode service, Caddy | 31 MiB |
+| **All containers** | **2,866 MiB (2.8 GiB)** |
+
+The server reported 3.8 GiB in use of 7.8 GiB, and its swap file was never touched.

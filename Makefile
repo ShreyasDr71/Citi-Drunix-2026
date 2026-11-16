@@ -1,4 +1,4 @@
-.PHONY: test vet up down reset smoke verify logs
+.PHONY: test vet up down reset smoke verify logs deploy
 
 test:
 	cd chaincode && go test -race ./...
@@ -26,9 +26,14 @@ smoke:
 	docker compose run --rm --no-deps -v ./network/smoke.sh:/smoke.sh:ro --entrypoint bash network-setup /smoke.sh
 
 # End to end on the running network: scenarios A-D, parity checks, contested
-# cross-org pairs, and one orderer stopped (see verify.py).
+# cross-org pairs, an orderer and a Validation Service stopped, and latency
+# (see verify.py).
 verify:
 	python3 verify.py
+
+# On a public server: the same network behind HTTPS (see docs/DEPLOY.md).
+deploy:
+	deploy/up.sh
 
 logs:
 	docker compose logs -f app jaal-cc

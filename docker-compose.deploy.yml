@@ -1,0 +1,30 @@
+# Public deployment layer, used on top of docker-compose.yml:
+#
+#   deploy/up.sh        (or: JAAL_SITE=host docker compose -f docker-compose.yml -f docker-compose.deploy.yml up -d)
+#
+# Adds Caddy on ports 80 and 443 (the only ports open to the internet) and
+# switches on the app's per-address write limit. The app's own port stays on
+# loopback for the operator; peers, orderers and databases publish nothing.
+
+services:
+  app:
+    environment:
+      WRITES_PER_MINUTE: ${JAAL_WRITES_PER_MINUTE:-60}
+
+  caddy:
+    image: caddy:2.10-alpine
+    environment:
+      JAAL_SITE: ${JAAL_SITE:?set JAAL_SITE to the public hostname, or run deploy/up.sh}
+    ports: [ "80:80", "443:443" ]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data       # certificates survive restarts
+      - caddy-config:/config
+    read_only: true
+    security_opt: [ "no-new-privileges:true" ]
+    depends_on: { app: { condition: service_started } }
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

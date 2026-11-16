@@ -31,8 +31,10 @@ jobs:
           go-version-file: ${{ matrix.module }}/go.mod
           cache: false # both modules are vendored
       - name: gofmt
+        # Tracked files only, never vendor/: gofmt recurses into a directory,
+        # so passing the module root would format-check vendored code too.
         run: |
-          out=$(gofmt -l $(go list -f '{{.Dir}}' ./...))
+          out=$(gofmt -l $(git ls-files '*.go' ':!vendor'))
           if [ -n "$out" ]; then echo "not gofmt-ed:"; echo "$out"; exit 1; fi
       - name: vendor is current
         # The app vendors the chaincode module too (replace ../chaincode), so
@@ -55,7 +57,12 @@ jobs:
       - name: restricted names
         run: bash scripts/check-names.sh
       - name: compose config
-        run: docker compose config -q
+        run: |
+          docker compose config -q
+          JAAL_SITE=demo.example docker compose -f docker-compose.yml -f docker-compose.deploy.yml config -q
+          JAAL_SITE=demo.example JAAL_IMAGE_PREFIX=registry.example/jaal docker compose -f docker-compose.yml -f docker-compose.deploy.yml -f docker-compose.images.yml config -q
+      - name: shell scripts parse
+        run: bash -n deploy/up.sh network/setup.sh network/smoke.sh scripts/check-names.sh
       - name: secret scan
         run: |
           docker run --rm -v "$PWD:/repo" --entrypoint sh ghcr.io/gitleaks/gitleaks:v8.18.4 -c \
