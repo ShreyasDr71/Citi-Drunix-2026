@@ -2,7 +2,7 @@
 // organisation's database, through the API's need-to-know views.
 import { h, clear, api, stream, money, amt, when, today, status, prettify } from './lib.js';
 import { capBar, legend, outcome, actionForm } from './parts.js';
-import { app, every, rerender } from './app.js';
+import { app, every, rerender, navLabel } from './app.js';
 
 const q = p => `${p}${p.includes('?') ? '&' : '?'}as=${encodeURIComponent(app.me.id)}`;
 const snap = () => api(q('/api/snapshot'));
@@ -13,6 +13,40 @@ const nameOf = (s, id) => {
   return (app.members[id] || {}).short || p.name;
 };
 const role = r => app.me.role === r;
+
+// ------------------------------------------------------------ work queue
+
+// workItems is what is waiting for the signed-in participant: one entry per
+// action, each pointing at the invoice where it is done.
+export function workItems(s) {
+  const me = app.me.id;
+  const out = [];
+  const add = (r, text) => out.push({ r, text });
+  for (const r of s.receivables) {
+    const ev = s.evidence.find(e => e.id === r.pendingEvidence);
+    if (ev && ev.cdtr === me) add(r, `Confirm or reject a reported payment of ${amt(ev.amt)}`);
+    if (r.buyer === me && r.status === 'REGISTERED') add(r, 'Accept the invoice, or leave it unaccepted');
+    if (r.buyer === me && r.status === 'ACCEPTED' && !r.pendingEvidence && r.dueDate <= today(7)) add(r, `Report payment, due ${r.dueDate}`);
+    if (r.buyer === me && r.status === 'DISPUTED') add(r, 'Resolve your dispute');
+    if (r.supplier === me && r.status === 'ACCEPTED' && !s.consents.some(c => c.receivableId === r.id && !c.withdrawnAt)) add(r, 'Give a lender consent, so it can be financed');
+  }
+  for (const c of s.claims.filter(c => c.holder === me && c.status === 'RESERVED')) {
+    const r = s.receivables.find(x => x.id === c.receivableId);
+    if (r) add(r, `Fund or cancel your reservation of ${amt({ ccy: c.amt.ccy, value: c.outstanding })}`);
+  }
+  return out;
+}
+
+function workPanel(s) {
+  const items = workItems(s);
+  return h('div', { class: 'panel' },
+    h('h2', {}, items.length ? `Waiting for you (${items.length})` : 'Waiting for you'),
+    items.length
+      ? h('ul', { class: 'todo' }, items.map(({ r, text }) => h('li', {},
+        h('span', {}, text, h('span', { class: 'small muted' }, `  ${r.invoiceNo || r.id}, ${amt(r.amt)}`)),
+        h('a', { class: 'btn ghost', href: '#/invoices/' + r.id }, 'Open invoice'))))
+      : h('p', { class: 'muted' }, 'Nothing needs you right now. Everything you can act on is listed here as it comes up.'));
+}
 
 // ------------------------------------------------------------ overview
 
@@ -32,11 +66,13 @@ async function overview(work) {
     h('p', { class: 'lede' }, app.me.blurb),
     h('div', { class: 'stats' }, stats.map(([l, v]) => h('div', {}, h('b', {}, v), h('span', {}, l)))),
     h('div', { class: 'grid2' },
-      h('div', {}, h('h2', {}, 'Invoices'), legend(), invoiceTable(s, mine, r => { location.hash = '#/invoices/' + r.id; })),
-      h('div', {}, h('h2', {}, 'What just happened'), h('div', { class: 'panel' }, feed))),
+      workPanel(s),
+      h('div', { class: 'panel' }, h('h2', {}, 'Recent activity'), feed,
+        h('p', { class: 'small' }, h('a', { href: '#/audit' }, 'Open the full audit trail')))),
+    h('h2', {}, 'Invoices'), legend(), invoiceTable(s, mine, r => { location.hash = '#/invoices/' + r.id; }),
     h('p', { class: 'note' }, s.note));
   const load = async () => {
-    const a = await api(q('/api/audit?limit=15'));
+    const a = await api(q('/api/audit?limit=6'));
     clear(feed, a.entries.length ? a.entries.map(e => h('li', {}, prettify(e.summary), h('span', { class: 'timing' }, `${when(e.at)}, block ${e.block}, ${e.fn}`))) : h('li', {}, 'Nothing yet.'));
   };
   await load();
@@ -58,18 +94,24 @@ function invoiceTable(s, rows, onPick, selected) {
 
 // ------------------------------------------------------------ invoices
 
+const invoiceLede = {
+  SUPPLIER: 'Your invoices and every claim on them. Choose one to see who holds what, and what you can do.',
+  BUYER: 'Invoices addressed to you. Choose one to accept it, report a payment or raise a dispute.',
+  LENDER: 'Invoices whose supplier has consented to you. You see what is still available on each, and only your own claims.',
+};
+
 async function invoices(work) {
   const s = await snap();
   const sel = (location.hash.match(/^#\/invoices\/([\w.-]+)/) || [])[1];
   const r = s.receivables.find(x => x.id === sel);
   const side = h('div');
   clear(work,
-    h('h1', {}, 'Invoices'),
-    h('p', { class: 'lede' }, 'Choose an invoice to see every claim on it and what you can do. The bar is the invoice; claims fill it and can never overflow it.'),
+    h('h1', {}, navLabel('invoices')),
+    h('p', { class: 'lede' }, (invoiceLede[app.me.role] || 'Choose an invoice to see every claim on it.') + ' The bar is the invoice; claims fill it and can never overflow it.'),
     h('div', { class: 'grid2' },
       h('div', {}, legend(), invoiceTable(s, s.receivables, x => { location.hash = '#/invoices/' + x.id; }, sel), role('SUPPLIER') ? registerForm(s) : null),
       side));
-  if (r) detail(side, s, r); else clear(side, h('div', { class: 'panel muted' }, 'Choose an invoice.'));
+  if (r) detail(side, s, r); else clear(side, h('div', { class: 'panel muted' }, s.receivables.length ? (sel ? 'That invoice is not visible to this participant. Choose one from the list.' : 'Choose an invoice from the list to see its claims and what you can do.') : 'Nothing to show yet.'));
 }
 
 function registerForm(s) {
@@ -106,7 +148,7 @@ function detail(side, s, r) {
   const me = app.me.id;
 
   if (r.supplier === me) {
-    if (r.status === 'REGISTERED') acts.push(actionForm({ title: 'Cancel the invoice', fn: 'CancelReceivable', fields: [], build: () => tx({}), onDone: refresh }));
+    if (r.status === 'REGISTERED') acts.push(actionForm({ title: 'Cancel the invoice', fn: 'CancelReceivable', danger: true, fields: [], build: () => tx({}), onDone: refresh }));
     if (r.status === 'ACCEPTED' || r.status === 'DISPUTED' || r.status === 'REGISTERED') {
       const purposes = ccy === 'INR' ? ['FINANCING', 'PLEDGE'] : ['FINANCING', 'PLEDGE', 'HEDGE'];
       acts.push(actionForm({ title: 'Give a lender consent', fn: 'GrantConsent', ccy,
@@ -116,7 +158,7 @@ function detail(side, s, r) {
           { name: 'days', label: 'Expires after (days)', value: '30' }],
         build: v => tx({ lender: v.lender, purposes: v.purposes, expiresAt: new Date(Date.now() + Number(v.days) * 864e5).toISOString().slice(0, 19) + 'Z' }), onDone: refresh }));
       const active = s.consents.filter(c => c.receivableId === r.id && !c.withdrawnAt);
-      if (active.length) acts.push(actionForm({ title: 'Withdraw a consent', fn: 'WithdrawConsent',
+      if (active.length) acts.push(actionForm({ title: 'Withdraw a consent', fn: 'WithdrawConsent', danger: true,
         fields: [{ name: 'lender', label: 'Lender', type: 'select', options: active.map(c => c.lender) }], build: v => tx({ lender: v.lender }), onDone: refresh }));
     }
   }
@@ -129,7 +171,7 @@ function detail(side, s, r) {
           { name: 'source', label: 'Rail', type: 'select', options: ccy === 'INR' ? ['DOMESTIC_TRANSFER', 'MANDATE_DEBIT'] : ['CROSS_BORDER_UETR', 'EXPORT_REALISATION'] },
           { name: 'amount', label: 'Amount', type: 'money', value: String(r.amt.value / 100) }],
         build: v => tx({ payee: v.payee, source: v.source, amt: { ccy, value: v.amount } }), onDone: refresh }));
-      acts.push(actionForm({ title: 'Dispute the invoice', fn: 'DisputeReceivable', fields: [], build: () => tx({}), onDone: refresh }));
+      acts.push(actionForm({ title: 'Dispute the invoice', fn: 'DisputeReceivable', danger: true, fields: [], build: () => tx({}), onDone: refresh }));
     }
     if (r.status === 'DISPUTED') acts.push(actionForm({ title: 'Resolve the dispute', fn: 'ResolveDispute', fields: [], build: () => tx({}), onDone: refresh }));
   }
@@ -138,7 +180,7 @@ function detail(side, s, r) {
     acts.push(actionForm({ title: 'Confirm the payment arrived', fn: 'ConfirmPayment', open: true, fields: [],
       note: `${nameOf(s, ev.dbtr)} reports paying ${amt(ev.amt)} by ${ev.source.toLowerCase().replace(/_/g, ' ')}. Confirming releases every claim on this invoice in one transaction.`,
       build: () => ({ as: me, req: { evidenceId: ev.id } }), onDone: refresh }));
-    acts.push(actionForm({ title: 'Reject the payment evidence', fn: 'RejectPayment', fields: [], build: () => ({ as: me, req: { evidenceId: ev.id } }), onDone: refresh }));
+    acts.push(actionForm({ title: 'Reject the payment evidence', fn: 'RejectPayment', danger: true, fields: [], build: () => ({ as: me, req: { evidenceId: ev.id } }), onDone: refresh }));
   }
   if (role('LENDER') && r.status === 'ACCEPTED') {
     acts.push(actionForm({ title: 'Reserve financing', fn: 'ReserveFinancing', ccy, fields: [{ name: 'amount', label: 'Amount', type: 'money', value: String(Math.floor(r.available / 200)) }],
@@ -159,7 +201,7 @@ function detail(side, s, r) {
         fields: [{ name: 'amount', label: 'Amount', type: 'money', value: String(c.outstanding / 100) }, { name: 'rate', label: 'Rate (% a year), private', value: '11.25' }, { name: 'tenor', label: 'Tenor (days), private', value: '45' }],
         note: 'Rate and tenor go to your bank\'s private collection; the ledger keeps only their hash.',
         build: v => ({ as: me, req: { ...cid, amount: v.amount }, terms: { ratePctPa: v.rate, tenorDays: Number(v.tenor) } }), onDone: refresh }));
-      acts.push(actionForm({ title: `Cancel reservation ${c.id}`, fn: 'CancelReservation', fields: [], build: () => ({ as: me, req: cid }), onDone: refresh }));
+      acts.push(actionForm({ title: `Cancel reservation ${c.id}`, fn: 'CancelReservation', danger: true, fields: [], build: () => ({ as: me, req: cid }), onDone: refresh }));
     }
     if (c.status === 'ACTIVE' && c.type === 'FINANCING' && !c.coverClaimId) {
       const g = s.guarantees.filter(x => x.beneficiary === me && x.status === 'ACTIVE' && x.ccy === c.amt.ccy);
@@ -173,7 +215,7 @@ function detail(side, s, r) {
       acts.push(actionForm({ title: `Reduce ${c.type.toLowerCase()} ${c.id}`, fn: 'ReduceClaim', ccy,
         fields: [{ name: 'amount', label: 'Reduce by', type: 'money', value: String(Math.floor(c.outstanding / 400)) }, { name: 'reason', label: 'Reason', type: 'select', options: reasons }],
         build: v => ({ as: me, req: { ...cid, amount: v.amount, reason: v.reason } }), onDone: refresh }));
-      acts.push(actionForm({ title: `Release ${c.type.toLowerCase()} ${c.id}`, fn: 'ReleaseClaim',
+      acts.push(actionForm({ title: `Release ${c.type.toLowerCase()} ${c.id}`, fn: 'ReleaseClaim', danger: true,
         fields: [{ name: 'reason', label: 'Reason', type: 'select', options: reasons }], build: v => ({ as: me, req: { ...cid, reason: v.reason } }), onDone: refresh }));
     }
   }
@@ -184,7 +226,7 @@ function detail(side, s, r) {
     h('td', {}, nameOf(s, c.holder)),
     h('td', { class: 'num' }, amt({ ccy: c.amt.ccy, value: c.outstanding })),
     h('td', {}, status(c.status)),
-    h('td', {}, c.termsHash ? h('button', { class: 'btn ghost', onclick: () => showTerms(termsBox, c) }, 'Where are the terms?') : '')));
+    h('td', {}, c.termsHash ? h('button', { class: 'btn ghost', onclick: () => showTerms(termsBox, c) }, 'Who holds the terms') : '')));
 
   clear(side, h('div', { class: 'panel' },
     h('h2', {}, r.invoiceNo || r.id),
@@ -232,7 +274,7 @@ async function capacity(work) {
   const inr = h('select', { onchange: e => { stress.inrBps = e.target.value; run(); } }, [['0', 'No INR stress'], ['500', 'INR 5% stronger'], ['1000', 'INR 10% stronger']].map(([v, l]) => h('option', { value: v }, l)));
   const sec = h('select', { onchange: e => { stress.sectorShockBps = e.target.value; run(); } }, [['0', 'No sector shock'], ['1500', 'Largest sector +15% haircut']].map(([v, l]) => h('option', { value: v }, l)));
   pick.addEventListener('change', () => run());
-  clear(work, h('h1', {}, 'Capacity estimate'),
+  clear(work, h('h1', {}, navLabel('capacity')),
     h('p', { class: 'lede' }, 'An indicative estimate of how much more receivable finance the portfolio could support, under stated assumptions. Every step is a rule with a reason. No AI; the same inputs always give the same hash.'),
     h('div', { class: 'row' }, h('label', {}, 'MSME', pick), h('label', {}, 'INR', inr), h('label', {}, 'Sector', sec),
       h('div', { class: 'checks' }, tog('defaultGroup', 'Largest buyer group defaults'), tog('noGuarantor', 'Guarantor unavailable'))),
@@ -333,7 +375,7 @@ function stepView(st) {
 
 async function audit(work) {
   const box = h('div'), rej = h('div');
-  clear(work, h('h1', {}, 'Audit'),
+  clear(work, h('h1', {}, navLabel('audit')),
     h('p', { class: 'lede' }, `Every committed change, read from ${app.me.org}'s own database, newest first. Transactions that concern another lender are shown without detail.`),
     box, h('h2', {}, 'Refused and invalid attempts'), h('p', { class: 'note' }, 'The ledger records only what committed. The API keeps a log of the rest, off-ledger. These are yours.'), rej);
   const load = async () => {
@@ -353,7 +395,7 @@ async function audit(work) {
 
 async function network(work) {
   const box = h('div');
-  clear(work, h('h1', {}, 'Network'),
+  clear(work, h('h1', {}, navLabel('network')),
     h('p', { class: 'lede' }, 'Four organisations, each with a Lite Peer that endorses, a Committing Peer that validates and writes, and its own YugabyteDB. Three Raft orderers put transactions in order; any two can carry on.'), box,
     h('p', { class: 'note' }, 'To see resilience: stop one orderer (docker compose stop orderer2.jaal.test), then run a demo scenario. Writes continue. Start it again with docker compose start orderer2.jaal.test.'));
   const load = async () => {

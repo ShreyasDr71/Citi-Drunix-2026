@@ -75,9 +75,9 @@ function field(f, ccy) {
 
 // actionForm builds a collapsible form that submits a write and shows the
 // outcome under it. build(values) returns the /api/tx body.
-export function actionForm({ title, fn, fields, ccy = 'INR', build, onDone, open = false, note }) {
+export function actionForm({ title, fn, fields, ccy = 'INR', build, onDone, open = false, note, danger = false }) {
   const out = h('div');
-  const btn = h('button', { class: 'btn', type: 'submit' }, title);
+  const btn = h('button', { class: 'btn' + (danger ? ' danger' : ''), type: 'submit' }, title);
   const form = h('form', {}, note ? h('p', { class: 'small muted' }, note) : null, fields.map(f => field(f, ccy)), h('div', {}, btn), out);
   form.addEventListener('submit', async e => {
     e.preventDefault();
@@ -99,5 +99,5 @@ export function actionForm({ title, fn, fields, ccy = 'INR', build, onDone, open
       btn.disabled = false; btn.textContent = title;
     }
   });
-  return h('details', { class: 'act', open }, h('summary', {}, title), form);
+  return h('details', { class: 'act' + (danger ? ' undo' : ''), open }, h('summary', {}, title), form);
 }
