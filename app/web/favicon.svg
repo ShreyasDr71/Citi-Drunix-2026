@@ -1,1 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#1D2B6F"/><path d="M4 8h24M4 16h24M4 24h24M8 4v24M16 4v24M24 4v24" stroke="#F1F3F6" stroke-width="2"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The Capital Jaal mark on its own tile, for browser tabs. -->
+  <defs>
+    <clipPath id="cj-in"><rect x="5" y="5" width="22" height="22" rx="4"/></clipPath>
+  </defs>
+  <rect width="32" height="32" rx="7" fill="#1D5650"/>
+  <path clip-path="url(#cj-in)" fill="none" stroke="#6FCBAE" stroke-width="2.2"
+        d="M0 22 22 0M10 32 32 10M0 10 22 32M10 0 32 22"/>
+  <g fill="#6FCBAE">
+    <circle cx="16" cy="10" r="2.4"/><circle cx="10" cy="16" r="2.4"/>
+    <circle cx="22" cy="16" r="2.4"/><circle cx="16" cy="22" r="2.4"/>
+  </g>
+  <rect x="4" y="4" width="24" height="24" rx="5" fill="none" stroke="#FFFFFF" stroke-width="2"/>
+</svg>

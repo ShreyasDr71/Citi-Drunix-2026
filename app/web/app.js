@@ -18,6 +18,9 @@ async function boot() {
 const isDemo = () => /^#\/demo\b/.test(location.hash);
 const roleOf = m => m.role.toLowerCase().replace('_', ' ');
 
+// mark is the logo: a knotted net held inside a frame.
+const mark = () => h('img', { class: 'mark', src: 'logo.svg', alt: '', width: 26, height: 26 });
+
 const RULE = 'Everything claimed against an invoice can never exceed the invoice.';
 
 // gate is the sign-in: start (or resume) a workspace, then choose who you
@@ -38,7 +41,7 @@ async function gate() {
 function frame(...kids) {
   clear(root, h('div', { class: 'shell solo' },
     h('header', { class: 'top' },
-      h('span', { class: 'brand' }, 'Capital Jaal')),
+      h('span', { class: 'brand' }, mark(), 'Capital Jaal')),
     h('section', { class: 'work' }, h('div', { class: 'signin' }, kids))));
 }
 
@@ -194,7 +197,7 @@ function route() {
     h('div', { class: 'rail-group' }, h('div', { class: 'rail-h' }, 'Walkthrough'), h('a', { href: '#/demo' }, h('span', {}, 'Demo mode'))));
   clear(root, h('div', { class: 'shell' },
     h('header', { class: 'top' },
-      h('a', { class: 'brand', href: '#/overview' }, 'Capital Jaal'),
+      h('a', { class: 'brand', href: '#/overview' }, mark(), 'Capital Jaal'),
       h('div', { class: 'me' },
         h('label', { class: 'switch' }, h('span', {}, 'Signed in as'), switcher()),
         h('span', { class: 'org' }, `${app.me.org} organisation`),
@@ -217,7 +220,7 @@ function demoMode() {
   const work = h('section', { class: 'work' });
   clear(root, h('div', { class: 'shell solo' },
     h('header', { class: 'top' },
-      h('span', { class: 'brand' }, 'Capital Jaal'),
+      h('span', { class: 'brand' }, mark(), 'Capital Jaal'),
       h('div', { class: 'me' }, h('button', { onclick: signOut }, 'Back to sign-in'))),
     work));
   pages.demo(work).catch(err => handle(err, work));
