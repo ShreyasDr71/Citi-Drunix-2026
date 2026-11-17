@@ -1,7 +1,7 @@
 // The console's pages. Each reads from the signed-in participant's own
 // organisation's database, through the API's need-to-know views.
 import { h, clear, api, money, amt, when, today, status, prettify } from './lib.js';
-import { capBar, legend, actionForm, claimLabel } from './parts.js';
+import { capBar, legend, actionForm, claimLabel, outcome, takeFlash } from './parts.js';
 import { app, every, rerender, navLabel, openAs } from './app.js';
 
 const q = p => `${p}${p.includes('?') ? '&' : '?'}as=${encodeURIComponent(app.me.id)}`;
@@ -205,11 +205,11 @@ function detail(side, s, r) {
 
   const termsBox = h('div');
   const claimRows = claims.map(c => h('tr', {},
-    h('td', {}, claimLabel(c.type), h('div', { class: 'small muted' }, c.id)),
+    h('td', {}, claimLabel(c.type), h('div', { class: 'small muted' }, c.id),
+      c.termsHash ? h('button', { class: 'btn ghost', onclick: () => showTerms(termsBox, c) }, 'Terms') : null),
     h('td', {}, nameOf(s, c.holder)),
     h('td', { class: 'num' }, amt({ ccy: c.amt.ccy, value: c.outstanding })),
-    h('td', {}, status(c.status)),
-    h('td', {}, c.termsHash ? h('button', { class: 'btn ghost', onclick: () => showTerms(termsBox, c) }, 'Who holds the terms') : '')));
+    h('td', {}, status(c.status))));
 
   clear(side, h('div', { class: 'panel' },
     h('h2', {}, r.invoiceNo || r.id),
@@ -217,13 +217,14 @@ function detail(side, s, r) {
     h('div', { class: 'stats' }, h('div', {}, h('b', {}, amt(r.amt)), h('span', {}, 'invoice')), h('div', {}, h('b', {}, money(r.available, ccy)), h('span', {}, 'available')), h('div', {}, status(r.status))),
     capBar(r, s.claims, { big: true }),
     r.fxExposure ? h('div', {}, h('p', { class: 'small muted' }, `Unhedged: ${money(r.fxAvailable, ccy)}`), capBar(r, s.claims, { bucket: 'fx' })) : null,
-    claims.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Claim'), h('th', {}, 'Holder'), h('th', { class: 'num' }, 'Outstanding'), h('th', {}, 'Status'), h('th', {}, ''))), h('tbody', {}, claimRows))
+    claims.length ? h('div', { class: 'tscroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Claim'), h('th', {}, 'Holder'), h('th', { class: 'num' }, 'Outstanding'), h('th', {}, 'Status'))), h('tbody', {}, claimRows)))
       : h('p', { class: 'small muted' }, 'No claims of yours.'),
     termsBox,
     h('details', {}, h('summary', { class: 'small' }, 'What the ledger holds for this invoice'),
       h('div', { class: 'mono' }, `fingerprint ${r.fingerprint}`), h('div', { class: 'mono' }, `document ${r.docDigest}`), h('div', { class: 'mono' }, `version ${r.version}, last written by ${r.updatedTx}`),
       h('button', { class: 'btn ghost', onclick: () => showDoc(side, r) }, 'Open the off-ledger document'))),
     h('h2', {}, 'What you can do'),
+    outcome(takeFlash()),
     acts.length ? h('div', { class: 'actions' }, acts) : h('p', { class: 'muted' }, 'Nothing to do here.'));
 }
 

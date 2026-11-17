@@ -56,6 +56,16 @@ export function outcome(res) {
   return box;
 }
 
+// flash keeps a committed write's outcome across the page refresh that
+// follows it, so "Accepted" stays on screen. It is shown once, and only
+// for a few seconds after the write.
+let flash = null;
+export function takeFlash() {
+  const f = flash;
+  flash = null;
+  return f && Date.now() - f.at < 15000 ? f.res : null;
+}
+
 // A field spec: { name, label, type: text|money|date|select|checks|hidden, options, value }
 function field(f, ccy) {
   if (f.type === 'hidden') return h('input', { type: 'hidden', name: f.name, value: f.value });
@@ -90,7 +100,7 @@ export function actionForm({ title, fn, fields, ccy = 'INR', build, onDone, open
     try {
       const res = await api('/api/tx/' + fn, { body: build(v) });
       out.replaceChildren(outcome(res));
-      if (res.outcome === 'COMMITTED' && onDone) onDone(res);
+      if (res.outcome === 'COMMITTED' && onDone) { flash = { res, at: Date.now() }; onDone(res); }
     } catch (err) {
       out.replaceChildren(h('p', { class: 'small' }, err.message));
     } finally {
