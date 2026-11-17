@@ -8,12 +8,6 @@ const root = document.getElementById('root');
 export const app = { cast: null, members: {}, me: null, ws: null, timer: null };
 
 const orgOrder = ['TradeMSP', 'BankAMSP', 'BankBMSP', 'NetworkMSP'];
-const orgBlurb = {
-  TradeMSP: 'Suppliers and buyers',
-  BankAMSP: 'Lender and authorised dealer',
-  BankBMSP: 'Lender and factor',
-  NetworkMSP: 'Operations, guarantees, reference rates',
-};
 
 async function boot() {
   app.cast = await api('/api/cast');
@@ -64,7 +58,7 @@ function demoPanel() {
   });
   return h('div', { class: 'panel' },
     h('h2', {}, 'Demo mode'),
-    h('p', {}, 'Four scripted scenarios, run as real transactions on the network. No participant needed.'),
+    h('p', {}, 'Accepted, refused, export.'),
     h('p', {}, btn), msg);
 }
 
@@ -79,12 +73,11 @@ function start(s) {
   });
   frame(
     h('h1', {}, 'Capital Jaal'),
-    h('p', { class: 'lede' }, 'A shared network for the claims banks make on an MSME\'s invoices: financing, hypothecation, guarantee cover and FX hedges. Four organisations run it on Drunix; each keeps its own copy and its own say.'),
     h('p', { class: 'rule-line' }, RULE),
     h('div', { class: 'grid2' },
       h('div', { class: 'panel' },
         h('h2', {}, 'Your workspace'),
-        h('p', {}, 'Your own sandbox on the live network, seeded with fictional participants and invoices. It takes about half a minute.'),
+        h('p', {}, 'Your own sandbox, ready in about 30 seconds.'),
         h('p', {}, btn), msg),
       demoPanel()));
 }
@@ -96,7 +89,6 @@ function seeding(s) {
   const count = h('span', { class: 'small muted' });
   frame(
     h('h1', {}, 'Building your workspace'),
-    h('p', { class: 'lede' }, 'Each step is a real transaction, endorsed by three of the four organisations.'),
     h('div', { class: 'panel' }, count, h('div', { class: 'meter' }, bar), list));
   const tick = async () => {
     const cur = await api('/api/session');
@@ -114,10 +106,10 @@ function choose() {
   const signIn = id => { location.hash = '#/overview'; enter(id); };
   const rows = orgOrder.flatMap(msp => [
     h('tr', { class: 'group' }, h('th', { colspan: 3 },
-      app.cast.orgs.find(o => o.msp === msp).name, h('span', {}, orgBlurb[msp]))),
+      app.cast.orgs.find(o => o.msp === msp).name)),
     ...app.cast.members.filter(m => m.msp === msp).map(m =>
       h('tr', { class: 'pick', onclick: () => signIn(m.id) },
-        h('td', {}, h('span', { class: 'who' }, m.short), h('span', { class: 'small muted' }, m.blurb)),
+        h('td', {}, h('span', { class: 'who' }, m.short)),
         h('td', { class: 'nw' }, roleOf(m)),
         h('td', { class: 'nw' }, h('button', { class: 'btn ghost', 'aria-label': `Sign in as ${m.short}`, onclick: e => { e.stopPropagation(); signIn(m.id); } }, 'Sign in')))),
   ]);
@@ -125,7 +117,6 @@ function choose() {
   reset.addEventListener('click', async () => { reset.disabled = true; await api('/api/session', { method: 'POST' }); gate(); });
   frame(
     h('h1', {}, 'Sign in'),
-    h('p', { class: 'lede' }, 'Choose who you are. You sign every transaction with that participant\'s own organisation\'s identity, and see only what it needs to know.'),
     h('div', { class: 'grid2' },
       h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Participant'), h('th', {}, 'Role'), h('th', {}))),
@@ -134,7 +125,6 @@ function choose() {
         demoPanel(),
         h('div', { class: 'panel' },
           h('h2', {}, 'Workspace'),
-          h('p', {}, 'Every participant here is fictional, and this workspace is yours alone. A fresh one starts again from the seeded invoices.'),
           h('p', {}, reset)))));
 }
 
@@ -152,6 +142,13 @@ function navFor(m) {
 export function navLabel(page) {
   for (const [, items] of navFor(app.me)) for (const [k, label] of items) if (k === page) return label;
   return page;
+}
+
+// openAs signs in as a participant and goes to a page, from Demo mode.
+export function openAs(id, hash) {
+  app.me = app.members[id];
+  store('jaal.me', id);
+  location.hash = hash;
 }
 
 function enter(id) {

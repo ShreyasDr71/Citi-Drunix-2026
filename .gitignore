@@ -43,3 +43,6 @@ network/crypto/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Pitch material (kept local, never committed)
+final pitch/

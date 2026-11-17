@@ -1,5 +1,5 @@
 // Reusable pieces: the capacity bar, outcome stamps, and action forms.
-import { h, money, api, toMinor, prettify } from './lib.js';
+import { h, money, api, toMinor } from './lib.js';
 
 const kinds = { FINANCING: 'fin', PLEDGE: 'plg', HEDGE: 'hdg' };
 
@@ -36,30 +36,22 @@ export function legend() {
     h('span', {}, h('i', { style: { background: 'var(--seg-rsv)' } }), 'Reserved'),
     h('span', {}, h('i', { style: { background: 'var(--seg-plg)' } }), 'Hypothecated'),
     h('span', {}, h('i', { style: { background: 'var(--seg-hdg)' } }), 'Hedged'),
-    h('span', {}, h('i', { style: { background: '#a3afb9' } }), 'Claimed by others (not shared)'),
+    h('span', {}, h('i', { style: { background: '#a3afb9' } }), 'Others'),
     h('span', {}, h('i', { style: { background: 'var(--card)', border: '1px solid var(--rule-2)' } }), 'Available'));
 }
 
 // outcome renders one write's result: the stamp, the code and its reason,
-// the block and the timings.
+// and for a commit, its block and how long it took.
+const verdicts = { COMMITTED: 'Accepted', REJECTED: 'Refused', INVALID: 'Invalid' };
 export function outcome(res) {
   if (!res) return null;
-  const parts = [h('span', { class: 'stamp ' + res.outcome }, res.outcome)];
+  const parts = [h('span', { class: 'stamp ' + res.outcome, title: res.outcome }, verdicts[res.outcome] || res.outcome)];
   if (res.code) parts.push(' ', h('span', { class: 'code' }, res.code));
   const box = h('div', { class: 'outcome' }, h('div', {}, parts));
   if (res.reason) box.append(h('p', { class: 'small' }, res.reason));
-  if (res.detail) box.append(h('p', { class: 'small muted' }, prettify(res.detail)));
-  const t = [];
-  if (res.block) t.push(`block ${res.block}`);
-  if (res.endorseMs) t.push(`endorsed in ${res.endorseMs} ms`);
-  if (res.commitMs) t.push(`ordered and validated in ${res.commitMs} ms`);
-  if (res.outcome === 'COMMITTED') t.push(`visible in ${res.actorMsp || 'own'} database after ${res.visibleMs} ms, in all four after ${res.allVisibleMs} ms`);
-  if (res.outcome === 'REJECTED') t.push('refused at endorsement: nothing was ordered or written');
-  if (res.outcome === 'INVALID') t.push('ordered, then marked invalid at validation: nothing was written');
-  if (t.length) box.append(h('div', { class: 'timing' }, t.join('; ')));
-  if (res.offLedger) {
-    const ol = Object.entries(res.offLedger).map(([k, v]) => h('div', { class: 'mono' }, `${k}: ${v}`));
-    box.append(h('details', {}, h('summary', { class: 'small' }, 'Prepared off-ledger by the API'), ol));
+  if (res.outcome === 'COMMITTED' && res.block) {
+    const ms = (res.endorseMs || 0) + (res.commitMs || 0);
+    box.append(h('div', { class: 'timing' }, `Block ${res.block}, ${(ms / 1000).toFixed(1)} s`));
   }
   return box;
 }

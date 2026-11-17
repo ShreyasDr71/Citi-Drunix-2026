@@ -69,6 +69,8 @@ type Server struct {
 	limits  map[string][]time.Time
 	wsLocks map[string]*sync.Mutex
 	buckets map[string]*bucket
+	// demos is each workspace's set-up Demo Mode scenarios (in memory).
+	demos map[string]map[string]*demoInfo
 }
 
 // bucket is one client address's write allowance (a token bucket).
@@ -85,7 +87,7 @@ func New(cfg Config, led Ledger, db *state.DB, off *offledger.Store, ui fs.FS) *
 	return &Server{cfg: cfg, led: led, db: db, off: off, ui: ui,
 		seedSlots: make(chan struct{}, 3),
 		seeding:   map[string]*progress{}, limits: map[string][]time.Time{}, wsLocks: map[string]*sync.Mutex{},
-		buckets: map[string]*bucket{}}
+		buckets: map[string]*bucket{}, demos: map[string]map[string]*demoInfo{}}
 }
 
 // Handler is every route.
@@ -108,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/document/{digest}", s.document)
 	m.HandleFunc("GET /api/subject/{ref}", s.subject)
 	m.HandleFunc("POST /api/erase/{ref}", s.erase)
+	m.HandleFunc("GET /api/demo", s.demoList)
 	m.HandleFunc("POST /api/demo/{id}", s.demo)
 	if s.ui != nil {
 		files := http.FileServerFS(s.ui)
@@ -244,7 +247,7 @@ func member(w http.ResponseWriter, id string) (cast.Member, bool) {
 	return m, true
 }
 
-// lock serialises a workspace's scripted sequences (seeding, demos), so two
+// lock serialises a workspace's scripted sequences (seeding, demo setup), so two
 // tabs cannot interleave them.
 func (s *Server) lock(ws string) *sync.Mutex {
 	s.mu.Lock()

@@ -14,14 +14,17 @@ The only safeguard before money moves is the seller's declaration. Capital Jaal 
 
 Everything in the demo is fictional: the companies, people, GSTINs and LEIs (built so they can't be valid), invoices and payments. No money moves. The capacity estimate is indicative and uncalibrated, not a credit decision or an offer of finance.
 
-## The demo in four scenarios
+## The demo in three scenarios
 
-| | Scenario | What it shows |
-|---|---|---|
-| **A** | Two banks, one invoice | BankA and BankB reserve against the same ₹9 lakh invoice at the same instant. One commits. The other is refused by Drunix (`MVCC_READ_CONFLICT`), and its retry by the rule (`INSUFFICIENT_AVAILABLE`). A charge (hypothecation) beyond what is left is refused too. |
-| **B** | Same rule, export invoice | A US$50,000 invoice is hedged US$40,000 at BankA. BankB's US$30,000 hedge is refused: only US$10,000 of exposure is open. |
-| **C** | The whole picture | The MSME's capacity estimate, each step with a plain reason: concentration cap, late-paying buyer, guarantee uplift, hypothecated value, FX haircut and hedge offset, stress tests. |
-| **D** | Money arrives, everything releases | The buyer reports a payment and the payee confirms it. One transaction settles the financing, releases the charge and frees the guarantee cover. A replayed payment reference is refused. |
+Demo mode sets up each scenario's starting state as real transactions on a fresh invoice. The presenter then makes the deciding claim by hand, signed in as BankB.
+
+| | Scenario | Starting state | BankB's click | Result |
+|---|---|---|---|---|
+| **1** | Accepted | A ₹10 lakh invoice, ₹4 lakh already funded by BankA | Reserve ₹5 lakh | `COMMITTED`, ₹1 lakh left |
+| **2** | Refused | A ₹10 lakh invoice, ₹7 lakh already funded by BankA | Reserve ₹5 lakh | `INSUFFICIENT_AVAILABLE`: only ₹3 lakh left |
+| **3** | Export | A US$50,000 export invoice, US$40,000 already hedged at BankA | Hedge US$30,000, then US$10,000 | `HEDGE_EXCEEDS_EXPOSURE`, then `COMMITTED` |
+
+BankB never sees BankA's claim, only what is still available on the invoice.
 
 ## Architecture
 
@@ -65,7 +68,7 @@ flowchart LR
 ```sh
 make up      # start everything (needs Docker and about 4 GiB of free memory), then open http://127.0.0.1:8480
 make smoke   # prove the network: 3-of-4 commits, policy rejection, private data, JSON guard
-make verify  # end to end: scenarios A-D, parity checks, contested pairs, failure tests, latency
+make verify  # end to end: scenarios 1-3, parity checks, contested pairs, failure tests, latency
 make test    # unit tests (Go 1.24+)
 make reset   # wipe everything
 ```

@@ -4,7 +4,8 @@
 Runs against the API (default http://127.0.0.1:8480) on a live Drunix
 network, in a fresh workspace:
 
-  1. Demo scenarios A-D: every step must show what it claims.
+  1. Demo scenarios 1-3: set up, then each presenter click gives the
+     expected outcome (accepted, refused, export hedge refused then accepted).
   2. Parity checks: rejection codes, need-to-know views, private terms,
      off-ledger documents and erasure, audit and the rejected-attempt log.
   3. Contested pairs: N invoices, each raced by BankA and BankB at once.
@@ -123,13 +124,16 @@ def session(api):
 
 def scenarios(api):
     print("Demo scenarios")
-    for sc in "ABCD":
-        text = api.call("POST", f"/api/demo/{sc}", raw=True, timeout=400)
-        lines = [json.loads(x) for x in text.splitlines() if x.strip()]
-        steps = [x for x in lines if "n" in x]
-        bad = [f"{x['n']}. {x['title']}: expected {x['expect']}" for x in steps if not x["ok"]]
-        done = lines[-1] if lines else {}
-        check(f"scenario {sc}: {len(steps)} steps", done.get("done") and done.get("ok") and not bad, "; ".join(bad) or json.dumps(done))
+    s = api.call("POST", "/api/demo/all", timeout=400)
+    sc = s.get("scenarios") or {}
+    if not check("demo scenarios 1-3 set up", all((sc.get(k) or {}).get("receivableId") for k in "123"), json.dumps(s)[:300]):
+        return
+    for k in "123":
+        info = sc[k]
+        for m in info["moves"]:
+            r = api.tx(m["as"], m["fn"], {"receivableId": info["receivableId"], "amount": m["amt"]["value"]})
+            got = r.get("outcome") if m["expect"] == "COMMITTED" else r.get("code")
+            check(f"scenario {k}: {m['as']} {m['fn']} {m['amt']['value'] // 100:,} {m['amt']['ccy']} -> {m['expect']}", got == m["expect"], outcome(r))
 
 
 def parity(api):

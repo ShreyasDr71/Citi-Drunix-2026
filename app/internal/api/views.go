@@ -477,7 +477,7 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 		}
 		e := entry{Block: row.Block, AuditEvent: ev}
 		if v.isLender() && (v.otherLender(ev.Actor) || mentionsOtherLender(v, ev.Summary)) {
-			e.Actor, e.ActorMSP, e.Summary, e.Changes, e.Redacted = "", "", "A transaction that concerns another lender; details are not shared.", nil, true
+			e.Actor, e.ActorMSP, e.Summary, e.Changes, e.Redacted = "", "", "Another lender's transaction (not shared).", nil, true
 		}
 		out = append(out, e)
 	}
