@@ -78,7 +78,7 @@ Capital Jaal flags buyers whose accepted invoices are paid after 45 days and fee
 
 - **No "token":** claims are ledger records of assignments between onboarded institutions, changed only under chaincode rules. They are never offered to investors or the public.
 - **Competition Act 2002:** competitors exchange no price information. Pricing stays private, and need-to-know views hide competitors' claims and identities.
-- **No real entities:** every company, person, GSTIN and LEI in the demo is fictional. Identifiers are built so they cannot be valid, and every page carries a "simulated" banner.
+- **No real entities:** every company, person, GSTIN and LEI in the demo is fictional. Identifiers are built so they cannot be valid, and every invoice document is marked simulated.
 
 ## Who could operate it
 

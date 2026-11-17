@@ -332,8 +332,8 @@ func (s *Server) snapshotFor(ws string, v viewer) snapshotView {
 // buyerModel is the estimating party's own view of each buyer: tier, group
 // and sector are model inputs held off-ledger, not ledger facts.
 var buyerModel = map[string]risk.Buyer{
-	"buyer":   {Group: "Sahyadri group", Sector: "Automotive", Tier: "A"},
-	"buyer2":  {Group: "Godavari group", Sector: "Farm equipment", Tier: "B"},
+	"buyer":   {Group: "Rhenvale group", Sector: "Automotive", Tier: "A"},
+	"buyer2":  {Group: "Ostberg group", Sector: "Farm equipment", Tier: "B"},
 	"usbuyer": {Group: "Harborline group", Sector: "Apparel retail", Tier: "A"},
 }
 

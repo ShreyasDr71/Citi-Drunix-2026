@@ -347,20 +347,24 @@ async function demo(work) {
   draw();
 }
 
-// scenarioCard draws the invoice as a bar: BankA's existing claim, then
-// BankB's first ask, which either fits or runs past the invoice's end.
+// scenarioCard draws the invoice as a bar: BankA's claim in blue, then
+// BankB's first ask, green when it fits; when it does not, red up to the
+// invoice's end (the dark line) and striped past it.
 function scenarioCard(id, info, setUpButton) {
   const ccy = info.amt.ccy;
   const total = info.amt.value;
+  const held = info.holding.value;
   const ask = info.moves[0].amt.value;
-  const scale = Math.max(total, info.holding.value + ask);
+  const scale = Math.max(total, held + ask);
   const pct = v => (100 * v / scale) + '%';
-  const fits = info.holding.value + ask <= total;
-  const bar = h('div', { class: 'dbar', role: 'img', 'aria-label': `Invoice ${money(total, ccy)}; BankA holds ${money(info.holding.value, ccy)}; BankB asks ${money(ask, ccy)}` },
+  const fits = held + ask <= total;
+  const seg = (cls, from, width) => h('i', { class: cls, style: { left: pct(from), width: pct(width) } });
+  const bar = h('div', { class: 'dbar', role: 'img', 'aria-label': `Invoice ${money(total, ccy)}; BankA holds ${money(held, ccy)}; BankB asks ${money(ask, ccy)}, which ${fits ? 'fits' : 'does not fit'}` },
     h('div', { class: 'inv', style: { width: pct(total) } }),
-    h('i', { class: 'held', style: { left: 0, width: pct(info.holding.value) } }),
-    h('i', { class: 'ask ' + (fits ? 'fits' : 'over'), style: { left: pct(info.holding.value), width: pct(ask) } }));
-  let left = total - info.holding.value;
+    seg('held', 0, held),
+    fits ? seg('fits', held, ask) : [seg('over', held, total - held), seg('spill', total, held + ask - total)],
+    fits ? null : h('i', { class: 'end', style: { left: `calc(${pct(total)} - 1px)` } }));
+  let left = total - held;
   const moves = info.moves.map(m => {
     const ok = m.expect === 'COMMITTED';
     if (ok) left -= m.amt.value;
@@ -371,8 +375,9 @@ function scenarioCard(id, info, setUpButton) {
     h('div', { class: 'scard-head' }, h('h2', {}, scenarioTitles[id]), setUpButton),
     bar,
     h('div', { class: 'dkey' },
-      h('span', {}, h('i', { class: 'held' }), `BankA ${money(info.holding.value, ccy)}`),
-      h('span', {}, `of ${money(total, ccy)}`)),
+      h('span', {}, h('i', { class: 'held' }), `BankA ${money(held, ccy)}`),
+      h('span', {}, h('i', { class: fits ? 'fits' : 'over' }), `BankB ${money(ask, ccy)}`),
+      h('span', { class: 'of' }, `of ${money(total, ccy)}`)),
     h('ol', { class: 'moves' }, moves),
     info.receivableId
       ? h('div', { class: 'scard-go' }, h('span', { class: 'small muted' }, info.invoiceNo),

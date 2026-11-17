@@ -38,8 +38,7 @@ async function gate() {
 function frame(...kids) {
   clear(root, h('div', { class: 'shell solo' },
     h('header', { class: 'top' },
-      h('span', { class: 'brand' }, 'Capital Jaal'),
-      h('span', { class: 'where' }, app.ws ? 'Workspace ' + app.ws : 'Not signed in')),
+      h('span', { class: 'brand' }, 'Capital Jaal')),
     h('section', { class: 'work' }, h('div', { class: 'signin' }, kids))));
 }
 
@@ -196,7 +195,6 @@ function route() {
   clear(root, h('div', { class: 'shell' },
     h('header', { class: 'top' },
       h('a', { class: 'brand', href: '#/overview' }, 'Capital Jaal'),
-      h('span', { class: 'where' }, 'Workspace ' + app.ws),
       h('div', { class: 'me' },
         h('label', { class: 'switch' }, h('span', {}, 'Signed in as'), switcher()),
         h('span', { class: 'org' }, `${app.me.org} organisation`),
@@ -220,7 +218,6 @@ function demoMode() {
   clear(root, h('div', { class: 'shell solo' },
     h('header', { class: 'top' },
       h('span', { class: 'brand' }, 'Capital Jaal'),
-      h('span', { class: 'where' }, 'Workspace ' + app.ws),
       h('div', { class: 'me' }, h('button', { onclick: signOut }, 'Back to sign-in'))),
     work));
   pages.demo(work).catch(err => handle(err, work));

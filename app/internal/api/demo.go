@@ -152,7 +152,7 @@ func (s *Server) demo(w http.ResponseWriter, r *http.Request) {
 // demoSetup writes one scenario's starting state on a fresh invoice.
 func (s *Server) demoSetup(ctx context.Context, ws, id string) (*demoInfo, error) {
 	sc := demoScenarios[id]
-	short := map[string]string{"msme": "KAV", "exporter": "NKE"}[sc.supplier]
+	short := map[string]string{"msme": "ALD", "exporter": "LUC"}[sc.supplier]
 	number := fmt.Sprintf("%s/DEMO-%s/%s", short, id, strings.ToUpper(newID("", 2)))
 	sp := invoiceSpec{supplier: sc.supplier, buyer: sc.buyer, number: number, amt: sc.amt, issue: -3, due: 60, accept: true,
 		consents: map[string][]model.ClaimType{"bankA": sc.consents, "bankB": sc.consents}}
