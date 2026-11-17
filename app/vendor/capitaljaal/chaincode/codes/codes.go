@@ -158,7 +158,7 @@ var catalogue = map[Code]Info{
 	ReservationNotExpired:   {Endorse, "The reservation has not expired yet."},
 	TooManyOpenReservations: {Endorse, "This invoice already has the maximum number of open reservations."},
 	ExceedsReservation:      {Endorse, "Cannot commit more than was reserved."},
-	PledgeExceedsAvailable:  {Endorse, "The pledge would exceed what is still available on the invoice."},
+	PledgeExceedsAvailable:  {Endorse, "The charge (hypothecation) would exceed what is still available on the invoice."},
 
 	GuaranteeNotFound:          {Endorse, "No such guarantee."},
 	GuaranteeCoverageExhausted: {Endorse, "The guarantee does not have enough cover left."},

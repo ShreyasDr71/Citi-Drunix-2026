@@ -3,6 +3,12 @@ import { h, money, api, toMinor, prettify } from './lib.js';
 
 const kinds = { FINANCING: 'fin', PLEDGE: 'plg', HEDGE: 'hdg' };
 
+// claimLabel is how a claim type reads in the UI. A PLEDGE claim models a
+// charge over the receivable by hypothecation: receivables are actionable
+// claims, not goods, so they cannot be pledged in the Contract Act sense.
+const claimLabels = { FINANCING: 'financing', PLEDGE: 'hypothecation', HEDGE: 'hedge', COVER: 'cover' };
+export const claimLabel = t => claimLabels[t] || String(t).toLowerCase();
+
 // capBar draws an invoice's eligible value and what is claimed on it.
 // Segments the viewer cannot see (another lender's) are hatched.
 export function capBar(r, claims, { big = false, bucket = 'eligible' } = {}) {
@@ -15,7 +21,7 @@ export function capBar(r, claims, { big = false, bucket = 'eligible' } = {}) {
     (bucket === 'fx' ? c.type === 'HEDGE' : (c.type === 'FINANCING' || c.type === 'PLEDGE')));
   for (const c of mine) {
     const cls = c.status === 'RESERVED' ? 'rsv' : kinds[c.type];
-    bar.append(h('i', { class: cls, style: { width: (100 * c.outstanding / cap) + '%' }, title: `${c.type} ${c.status} ${money(c.outstanding, r.amt.ccy)} · ${c.holder}` }));
+    bar.append(h('i', { class: cls, style: { width: (100 * c.outstanding / cap) + '%' }, title: `${claimLabel(c.type)} ${c.status} ${money(c.outstanding, r.amt.ccy)} · ${c.holder}` }));
     seen += c.outstanding;
   }
   const claimed = b.claimed;
@@ -28,7 +34,7 @@ export function legend() {
   return h('div', { class: 'legend' },
     h('span', {}, h('i', { style: { background: 'var(--seg-fin)' } }), 'Financed'),
     h('span', {}, h('i', { style: { background: 'var(--seg-rsv)' } }), 'Reserved'),
-    h('span', {}, h('i', { style: { background: 'var(--seg-plg)' } }), 'Pledged'),
+    h('span', {}, h('i', { style: { background: 'var(--seg-plg)' } }), 'Hypothecated'),
     h('span', {}, h('i', { style: { background: 'var(--seg-hdg)' } }), 'Hedged'),
     h('span', {}, h('i', { style: { background: '#a3afb9' } }), 'Claimed by others (not shared)'),
     h('span', {}, h('i', { style: { background: 'var(--card)', border: '1px solid var(--rule-2)' } }), 'Available'));
@@ -67,7 +73,7 @@ function field(f, ccy) {
   }
   if (f.type === 'checks') {
     return h('div', {}, h('div', { class: 'small muted' }, f.label), h('div', { class: 'checks' },
-      f.options.map(o => h('label', {}, h('input', { type: 'checkbox', name: f.name, value: o, checked: (f.value || []).includes(o) }), o.toLowerCase()))));
+      f.options.map(o => h('label', {}, h('input', { type: 'checkbox', name: f.name, value: o, checked: (f.value || []).includes(o) }), claimLabel(o)))));
   }
   const label = f.type === 'money' ? `${f.label} (${ccy === 'INR' ? '₹' : 'US$'})` : f.label;
   return h('label', {}, label, h('input', { name: f.name, type: f.type === 'date' ? 'date' : 'text', value: f.value ?? '', inputmode: f.type === 'money' ? 'decimal' : undefined, required: f.optional ? undefined : true }));

@@ -1,7 +1,7 @@
 // The console's pages. Each reads from the signed-in participant's own
 // organisation's database, through the API's need-to-know views.
 import { h, clear, api, stream, money, amt, when, today, status, prettify } from './lib.js';
-import { capBar, legend, outcome, actionForm } from './parts.js';
+import { capBar, legend, outcome, actionForm, claimLabel } from './parts.js';
 import { app, every, rerender, navLabel } from './app.js';
 
 const q = p => `${p}${p.includes('?') ? '&' : '?'}as=${encodeURIComponent(app.me.id)}`;
@@ -185,9 +185,9 @@ function detail(side, s, r) {
   if (role('LENDER') && r.status === 'ACCEPTED') {
     acts.push(actionForm({ title: 'Reserve financing', fn: 'ReserveFinancing', ccy, fields: [{ name: 'amount', label: 'Amount', type: 'money', value: String(Math.floor(r.available / 200)) }],
       note: 'Holds the amount for you while you decide. It expires on its own.', build: v => tx({ amount: v.amount }), onDone: refresh }));
-    acts.push(actionForm({ title: 'Take a pledge', fn: 'PledgeReceivable', ccy,
+    acts.push(actionForm({ title: 'Take a charge (hypothecation)', fn: 'PledgeReceivable', ccy,
       fields: [{ name: 'amount', label: 'Amount', type: 'money', value: String(Math.floor(r.available / 400)) }, { name: 'advance', label: 'Advance rate (%), private', value: '70' }],
-      note: 'Collateral for a credit line. It draws on the same value as financing.',
+      note: 'The invoice hypothecated as security for a credit line. It draws on the same value as financing.',
       build: v => tx({ amount: v.amount }, { terms: { facility: 'working-capital line', advanceRatePct: v.advance } }), onDone: refresh }));
     if (ccy !== 'INR') acts.push(actionForm({ title: 'Book a hedge', fn: 'BookHedge', ccy,
       fields: [{ name: 'amount', label: 'Amount', type: 'money', value: String(Math.floor((r.fxAvailable || 0) / 200)) }, { name: 'fwd', label: 'Forward rate, private', value: '83.90' }],
@@ -212,17 +212,17 @@ function detail(side, s, r) {
     }
     if (c.status === 'ACTIVE' && c.type !== 'COVER') {
       const reasons = ['REPAID_OFF_NETWORK', 'PARTIAL_REPAYMENT', 'CREDIT_NOTE', 'WRITE_OFF', 'CORRECTION', 'FACILITY_CLOSED'];
-      acts.push(actionForm({ title: `Reduce ${c.type.toLowerCase()} ${c.id}`, fn: 'ReduceClaim', ccy,
+      acts.push(actionForm({ title: `Reduce ${claimLabel(c.type)} ${c.id}`, fn: 'ReduceClaim', ccy,
         fields: [{ name: 'amount', label: 'Reduce by', type: 'money', value: String(Math.floor(c.outstanding / 400)) }, { name: 'reason', label: 'Reason', type: 'select', options: reasons }],
         build: v => ({ as: me, req: { ...cid, amount: v.amount, reason: v.reason } }), onDone: refresh }));
-      acts.push(actionForm({ title: `Release ${c.type.toLowerCase()} ${c.id}`, fn: 'ReleaseClaim', danger: true,
+      acts.push(actionForm({ title: `Release ${claimLabel(c.type)} ${c.id}`, fn: 'ReleaseClaim', danger: true,
         fields: [{ name: 'reason', label: 'Reason', type: 'select', options: reasons }], build: v => ({ as: me, req: { ...cid, reason: v.reason } }), onDone: refresh }));
     }
   }
 
   const termsBox = h('div');
   const claimRows = claims.map(c => h('tr', {},
-    h('td', {}, c.type.toLowerCase(), h('div', { class: 'small muted' }, c.id)),
+    h('td', {}, claimLabel(c.type), h('div', { class: 'small muted' }, c.id)),
     h('td', {}, nameOf(s, c.holder)),
     h('td', { class: 'num' }, amt({ ccy: c.amt.ccy, value: c.outstanding })),
     h('td', {}, status(c.status)),
@@ -327,10 +327,10 @@ function estimateView(r, codes) {
 // ------------------------------------------------------------ demo
 
 const scenarios = [
-  ['A', 'Two banks, one invoice', 'A ₹9,00,000 domestic invoice. BankA and BankB reserve at the same instant; then BankB tries to pledge what is left.'],
+  ['A', 'Two banks, one invoice', 'A ₹9,00,000 domestic invoice. BankA and BankB reserve at the same instant; then BankB tries to take more than is left as security for a credit line.'],
   ['B', 'Same rule, export invoice', 'A US$50,000 export invoice is hedged US$40,000 at BankA; BankB tries US$30,000.'],
   ['C', 'The whole picture', 'Kavach Auto\'s capacity estimate: domestic first, then its export invoice and an INR stress test.'],
-  ['D', 'Money arrives, everything releases', 'The buyer pays; one confirmation settles financing, frees guarantee cover and releases a pledge. A replayed reference is refused.'],
+  ['D', 'Money arrives, everything releases', 'The buyer pays; one confirmation settles financing, frees guarantee cover and releases a hypothecation. A replayed reference is refused.'],
 ];
 
 async function demo(work) {

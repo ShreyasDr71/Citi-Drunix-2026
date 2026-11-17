@@ -7,7 +7,7 @@
 The main case is a **domestic** GST invoice to an Indian buyer. Today the same invoice can be:
 
 - financed by two lenders;
-- financed by one lender and pledged as collateral to another;
+- financed by one lender and hypothecated as security for another lender's credit line;
 - covered twice by the same guarantee.
 
 The only safeguard before money moves is the seller's declaration. Capital Jaal turns that declaration into a rule enforced by the banks' own Drunix nodes. Foreign-currency invoices add one more claim type under the same rule: FX hedges, checked across all banks.
@@ -18,10 +18,10 @@ Everything in the demo is fictional: the companies, people, GSTINs and LEIs (bui
 
 | | Scenario | What it shows |
 |---|---|---|
-| **A** | Two banks, one invoice | BankA and BankB reserve against the same ₹9 lakh invoice at the same instant. One commits. The other is refused by Drunix (`MVCC_READ_CONFLICT`), and its retry by the rule (`INSUFFICIENT_AVAILABLE`). A pledge beyond what is left is refused too. |
+| **A** | Two banks, one invoice | BankA and BankB reserve against the same ₹9 lakh invoice at the same instant. One commits. The other is refused by Drunix (`MVCC_READ_CONFLICT`), and its retry by the rule (`INSUFFICIENT_AVAILABLE`). A charge (hypothecation) beyond what is left is refused too. |
 | **B** | Same rule, export invoice | A US$50,000 invoice is hedged US$40,000 at BankA. BankB's US$30,000 hedge is refused: only US$10,000 of exposure is open. |
-| **C** | The whole picture | The MSME's capacity estimate, each step with a plain reason: concentration cap, late-paying buyer, guarantee uplift, pledged value, FX haircut and hedge offset, stress tests. |
-| **D** | Money arrives, everything releases | The buyer reports a payment and the payee confirms it. One transaction settles the financing, releases the pledge and frees the guarantee cover. A replayed payment reference is refused. |
+| **C** | The whole picture | The MSME's capacity estimate, each step with a plain reason: concentration cap, late-paying buyer, guarantee uplift, hypothecated value, FX haircut and hedge offset, stress tests. |
+| **D** | Money arrives, everything releases | The buyer reports a payment and the payee confirms it. One transaction settles the financing, releases the charge and frees the guarantee cover. A replayed payment reference is refused. |
 
 ## Architecture
 
@@ -56,7 +56,9 @@ flowchart LR
 
 **A write:** the app signs as the participant's own organisation and asks Lite Peers of three of the four organisations to simulate the chaincode and sign. The orderers put the transaction in a block. Each organisation's Committing Peer has its Validation Services check the endorsements, runs the version check (MVCC) and commits to its own YugabyteDB. The app answers `COMMITTED`, `REJECTED`, `INVALID` or `FAILED`, with a code, the block and timings, once every organisation's database shows the result.
 
-**A read:** SQL on the viewing organisation's own database, filtered to what that participant needs to know. BankB never sees BankA's claims, identity or terms: its database holds only a hash of them.
+**A read:** SQL on the viewing organisation's own database, filtered to what that participant needs to know.
+
+**What each organisation's database holds.** Every organisation's copy of the shared state has every claim: its type, its amount, the bank that holds it and that bank's pseudonymous participant ID. It has to: each organisation's peers check the rule and the holder on every write. The screens hide a competitor's claims, but the shared state does not. Loan terms and hedge rates are different: they live in each bank's private collection, and BankB's database holds only their hash. Names, GSTINs and documents are not on the ledger at all. Hiding who holds a claim from competing banks' own databases is a pilot step.
 
 ## Run it
 
@@ -109,7 +111,7 @@ A write takes about 2.3 seconds end to end, nearly all of it between ordering an
     - participants and roles bound to organisations;
     - the invoice lifecycle, and the MSME's purpose-bound consent;
     - financing reservations (expiry, limits, partial commit), and reduction, release and transfer by the holder only;
-    - pledges of an invoice as collateral, drawing on the same value as financing;
+    - charges over an invoice by hypothecation, as security for a credit line, drawing on the same value as financing (the code calls these `PLEDGE` claims; receivables are not goods, so legally they are hypothecated, not pledged);
     - guarantees, with cover that can't be drawn twice or beyond its ratio;
     - two-sided payment evidence, whose confirmation closes every claim and its cover in one transaction;
     - foreign-currency invoices: attested reference rates (refused when stale), FX hedges that across all banks can never exceed the invoice's exposure, an export realisation deadline;
@@ -142,6 +144,8 @@ A write takes about 2.3 seconds end to end, nearly all of it between ordering an
 
 - That it eliminates fraud. It closes one gap: institutions claiming the same value without seeing each other.
 - That a ledger record has legal effect or priority. It is not a registry and not a payment system.
+- That competitors cannot see who holds a claim in their own databases. Only loan terms and hedge rates are private; the screens hide the rest.
+- A working-capital bank's floating charge over all book debts. Claims here are per invoice.
 - Key-level endorsement: Drunix v1.0.0 stores the policy but does not enforce it, so holder control is enforced in chaincode under the 3-of-4 policy.
 - Throughput. Latency was measured; capacity was not.
 - A multi-host deployment. The demo runs every organisation on one server, and one app process holds every simulated participant's key.

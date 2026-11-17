@@ -197,7 +197,7 @@ func scenarioA(d *demoRun) {
 	}
 	d.tx(om.Short+" retries", fmt.Sprintf("%s retries against the new state. Only %s is left, so the chaincode refuses at endorsement and nothing is ordered.", om.Short, risk.FormatINR(left)),
 		other, "ReserveFinancing", txBody{Req: map[string]any{"receivableId": rid, "amount": amount}}, string(codes.InsufficientAvailable))
-	d.tx("BankB tries to pledge it", "BankB now tries to take ₹5,00,000 of the same invoice as collateral for a credit line. Pledges draw on the same bucket as financing, so it is refused.",
+	d.tx("BankB tries to take a charge on it", "BankB now tries to take ₹5,00,000 of the same invoice as security for a credit line, by hypothecation. A charge draws on the same value as financing, so it is refused.",
 		"bankB", "PledgeReceivable", txBody{Req: map[string]any{"receivableId": rid, "amount": 5 * lakh}}, string(codes.PledgeExceedsAvailable))
 }
 
@@ -240,8 +240,8 @@ func scenarioC(d *demoRun) {
 		}
 	}
 	c1 := card("Domestic invoices only", dom)
-	d.emit(demoStep{Title: "Domestic first", Estimate: c1, Expect: "concentration cap, late payer, guarantee uplift, pledged value", OK: hasReasons(c1, "CONCENTRATION_CAP", "MSMED_LATE_PAYER", "GUARANTEE_UPLIFT", "PLEDGED_VALUE"),
-		Say: "Kavach Auto's indicative capacity from its domestic invoices: one buyer group is capped at 40%, the buyer that pays MSMEs late takes a penalty, the guarantee lifts it, and value already financed or pledged on the ledger comes off."})
+	d.emit(demoStep{Title: "Domestic first", Estimate: c1, Expect: "concentration cap, late payer, guarantee uplift, hypothecated value", OK: hasReasons(c1, "CONCENTRATION_CAP", "MSMED_LATE_PAYER", "GUARANTEE_UPLIFT", "PLEDGED_VALUE"),
+		Say: "Kavach Auto's indicative capacity from its domestic invoices: one buyer group is capped at 40%, the buyer that pays MSMEs late takes a penalty, the guarantee lifts it, and value already financed or hypothecated on the ledger comes off."})
 	c2 := card("With the export invoice", in)
 	d.emit(demoStep{Title: "Add the export invoice", Estimate: c2, Expect: "unhedged FX haircut and hedge offset", OK: hasReasons(c2, "UNHEDGED_FX_EXPOSURE", "HEDGE_OFFSET"),
 		Say: "The US$20,000 export invoice is valued at the attested USD/INR rate. Its unhedged part takes a volatility haircut; the part BankA hedged gets most of it back."})
@@ -294,7 +294,7 @@ func scenarioD(d *demoRun) {
 	}
 	d.tx("Guarantee cover attached", "BankA attaches ₹1,50,000 of Sahyog Fund's guarantee to the financing.",
 		"bankA", "AttachCover", txBody{Req: map[string]any{"claimId": finID, "guaranteeId": gte, "amount": 3 * lakh / 2}}, fabric.Committed)
-	d.tx("BankB takes a pledge", "BankB takes ₹1,00,000 of the invoice as collateral for Kavach Auto's credit line.",
+	d.tx("BankB takes a charge", "BankB takes ₹1,00,000 of the invoice as security for Kavach Auto's credit line, by hypothecation.",
 		"bankB", "PledgeReceivable", txBody{Req: map[string]any{"receivableId": rid, "amount": lakh}}, fabric.Committed)
 	pay := d.tx("Buyer reports payment", "Sahyadri Vehicles pays BankA, the financier, by domestic transfer. The API issues a simulated UTR-style reference; the ledger gets only its keyed hash. Nothing is released yet: payment evidence is two-sided.",
 		"buyer", "ReportPayment", txBody{Req: map[string]any{"receivableId": rid, "payee": "bankA", "amt": model.Amt{Ccy: "INR", Value: 5 * lakh}, "source": model.SourceDomesticTransfer}}, fabric.Committed)
@@ -302,7 +302,7 @@ func scenarioD(d *demoRun) {
 	if pay.OffLedger != nil {
 		ref = pay.OffLedger["reference"]
 	}
-	conf := d.tx("BankA confirms: everything releases", "BankA confirms it received the money. In one transaction the financing is settled, the guarantee cover freed and BankB's pledge released. Either all of it commits or none of it does.",
+	conf := d.tx("BankA confirms: everything releases", "BankA confirms it received the money. In one transaction the financing is settled, the guarantee cover freed and BankB's charge released. Either all of it commits or none of it does.",
 		"bankA", "ConfirmPayment", txBody{Req: map[string]any{"evidenceId": id(pay)}}, fabric.Committed)
 	_ = conf
 

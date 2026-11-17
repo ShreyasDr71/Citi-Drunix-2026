@@ -11,7 +11,7 @@ A record on the ledger proves who said something, when, and that the network's r
 | On the ledger | Attested by | The network checks | The network cannot check |
 |---|---|---|---|
 | An invoice exists | The MSME | It is not a duplicate; the buyer accepted it | That goods were delivered |
-| A financing claim, pledge or hedge | The bank that holds it | Total claims never exceed the invoice; consent; holder-only changes | That the bank paid out, or booked the hedge in its own systems |
+| A financing claim, charge (hypothecation) or hedge | The bank that holds it | Total claims never exceed the invoice; consent; holder-only changes | That the bank paid out, or booked the hedge in its own systems |
 | Guarantee cover | The guarantee provider | Cover is not drawn twice or beyond its ratio | That the guarantee is enforceable |
 | A payment happened | Buyer reports, payee confirms | Each reference is used once; it is owed to the current holder | That money reached the account (the evidence sources are simulated) |
 | A reference exchange rate | The Network organisation's rate publisher | It is recent enough; every endorser reads the same value | That the rate matches the market (no live feed is connected) |
@@ -26,7 +26,9 @@ In the demo, one process holds every simulated participant's signing key. In a p
 
 The Credit Information Companies (Regulation) Act 2005 lets only RBI-registered companies carry on the business of credit information, and its definition covers loans granted by a credit institution, security taken and guarantees furnished. A live network that tells one lender what another has financed is sharing credit information.
 
-- **Design response:** data minimisation. A competing lender sees how much of an invoice is still available, and its own claims. It does not see who holds the rest, or on what terms. Loan pricing and hedge rates sit in private collections. Every lender's access is gated by the MSME's consent, which names the lender, the purpose and an expiry date, and can be withdrawn.
+- **Design response:** data minimisation, in two layers.
+  - **On screen (need-to-know views):** a competing lender sees how much of an invoice is still available, and its own claims, but not who holds the rest.
+  - **In each organisation's database:** every claim's type, amount, holding bank and pseudonymous holder ID are in the shared state, because each organisation's peers check the rule and the holder on every write. Only loan pricing and hedge rates are private (a hash elsewhere). Hiding the holder from competitors' own databases (for example, a commitment the holder opens privately) is a pilot step, and the prototype does not claim it. Every lender's access is gated by the MSME's consent, which names the lender, the purpose and an expiry date, and can be withdrawn.
 - **A pilot still needs:** an operator that is, or works under, a registered credit information company or another structure RBI permits (for example its Regulatory Sandbox), with legal review.
 
 ### Payment systems
@@ -40,6 +42,8 @@ The Payment and Settlement Systems Act 2007 requires RBI authorisation to operat
 RBI's Trade Receivables Discounting System Directions (issued 23 June 2026) keep a seller undertaking that the receivable is not financed elsewhere, and have the platform file the assignment with the central registry (CERSAI). The Factoring Regulation Act 2011 requires assignments to be filed there.
 
 - **Design response:** Capital Jaal is a check before commitment that sits beside those systems. It is not a TReDS platform (no auction, no discounting) and not a registry: it gives no legal priority, and never says "registered" or "perfected". The seller's undertaking still exists; the network makes it checkable.
+- **Wording:** receivables are actionable claims, not goods, so they cannot be pledged in the Contract Act sense; they are hypothecated, charged or assigned. The UI and these documents say "charge (hypothecation)". The code keeps the name `PLEDGE` for the claim type.
+- **Not modelled:** a working-capital bank's floating charge over all of an MSME's book debts, which in practice is the main conflict with a factor buying a single invoice. It would be one more claim type drawing on every invoice of the MSME; the prototype models claims per invoice only.
 - **A pilot still needs:** adapters that carry a TReDS factoring-unit reference and a CERSAI reference as evidence on a claim.
 
 ### Foreign exchange
@@ -53,7 +57,7 @@ Only authorised dealer banks may offer hedges. RBI's A.P. (DIR Series) Circular 
 
 Many MSMEs are sole proprietors, so their names, GSTINs and invoices are personal data under the Digital Personal Data Protection Act 2023. The 2025 Rules were notified in mid-November 2025 and phase in: consent-manager registration after one year, and most obligations, including erasure, after eighteen months (about May 2027). An append-only ledger conflicts with erasure.
 
-- **Design response:** no personal data goes on the ledger. It holds keyed fingerprints and pseudonymous participant IDs. Names, GSTINs, invoice documents and payment references live in an off-ledger store that supports deletion; once a subject's key is deleted there, the ledger's fingerprints can no longer be linked to it. `verify.py` proves a fingerprint resolves, is erased, and then no longer resolves.
+- **Design response:** no personal data goes on the ledger. It holds keyed fingerprints and pseudonymous participant IDs. Names, GSTINs, invoice documents and payment references live in an off-ledger store that supports deletion; once a subject's key is deleted there, the ledger's fingerprints can no longer be linked to it. `verify.py` proves a fingerprint resolves, is erased, and then no longer resolves. While the key exists, a keyed fingerprint is arguably still personal data (it is pseudonymised, not anonymised), so the claim is only that it becomes unlinkable once the key is deleted. Whether that satisfies erasure has not been legally reviewed.
 - **A pilot still needs:** notices, a grievance route, breach reporting, and hosting decisions. The demo is hosted in India (AWS Mumbai).
 
 ### Electronic records and signatures
@@ -66,7 +70,9 @@ The capacity estimate is a rules-based illustration with no AI. It is uncalibrat
 
 ### Late payment to MSMEs
 
-The MSMED Act 2006 (sections 15 and 16) requires buyers to pay MSME suppliers within 45 days, and the Income-tax Act (section 43B(h)) disallows the deduction until payment. Capital Jaal flags buyers whose accepted invoices are paid after 45 days and feeds that into the capacity estimate.
+The MSMED Act 2006 (sections 15 and 16) protects **micro and small** suppliers only, not medium enterprises. A buyer must pay on the agreed day, which can be at most 45 days after acceptance, or within 15 days if there is no written agreement; late payment carries compound interest at three times the RBI bank rate. The tax rule was section 43B(h) of the Income-tax Act 1961, applying from FY 2023-24: the buyer cannot deduct the expense until it pays. The Income-tax Act 2025, in force from 1 April 2026, carries it forward as section 37(2)(g) (according to a Finance Ministry parliamentary reply; not checked against the enacted text).
+
+Capital Jaal flags buyers whose accepted invoices are paid after 45 days and feeds that into the capacity estimate. It does not apply the 15-day period, and it does not check whether the supplier is micro, small or medium: all demo suppliers are treated as micro or small.
 
 ### Wording, competition and names
 
@@ -77,6 +83,8 @@ The MSMED Act 2006 (sections 15 and 16) requires buyers to pay MSME suppliers wi
 ## Who could operate it
 
 RBI's Regulatory Sandbox has already passed a bank-owned, blockchain-based MSME supply-chain finance product (fifth cohort exit, 14 August 2025). That shows a regulator-accepted route for shared infrastructure of this kind. Capital Jaal's rule (claims never exceed the underlying value, across institutions and claim types) could run under such an operator or under a registered credit information company, with consortium governance. It complements those utilities; it does not replace them.
+
+In the network's own terms, the operator runs the **Network** organisation: operations, reference rates and guarantee cover. The banks co-sign every write (3 of 4 organisations), so the operator cannot change a claim alone and every bank keeps its own copy to audit. The design assumes a trusted national operator; what it removes is the operator's ability to edit records on its own.
 
 ## What Capital Jaal does not claim
 

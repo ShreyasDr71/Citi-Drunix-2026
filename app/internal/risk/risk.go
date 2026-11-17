@@ -14,14 +14,18 @@
 //  2. Foreign-currency invoices are valued in INR at the attested reference
 //     rate (under the INR stress tests, at a lower rate).
 //  3. Each live invoice gets a haircut: buyer tier, long tenor, buyer group
-//     with an overdue invoice, a buyer that pays MSMEs late (MSMED Act §15,
-//     45 days), an approaching realisation deadline, and, for foreign
+//     with an overdue invoice, a buyer that pays micro and small suppliers
+//     late (MSMED Act §15: at most 45 days by agreement, 15 days without
+//     one; medium enterprises are not covered), an approaching realisation
+//     deadline, and, for foreign
 //     currency, a volatility haircut on the unhedged part; the hedged part
 //     gets most of that back (hedge offset).
 //  4. No buyer group may supply more than 40% of lendable value; a
 //     concentrated portfolio, or one dominated by a sector, takes a penalty.
 //  5. Unallocated guarantee cover offsets haircuts, bounded by them.
-//  6. What is already financed, reserved or pledged on the ledger comes off.
+//  6. What is already financed, reserved or hypothecated on the ledger comes
+//     off. (PLEDGE claims model a charge by hypothecation: receivables are
+//     not goods, so they cannot be pledged in the Contract Act sense.)
 //  7. The estimate never exceeds what the ledger itself would still accept.
 package risk
 
@@ -215,8 +219,8 @@ var Codes = map[string]string{
 	"BUYER_UNRATED":                "The buyer has no tier; the highest haircut applies.",
 	"LONG_TENOR":                   "More than the long-tenor threshold until due; extra haircut.",
 	"BUYER_GROUP_HAS_OVERDUE":      "Another invoice of the same buyer group is overdue; extra haircut.",
-	"MSMED_LATE_PAYER":             "The buyer has paid, or still owes, an MSME invoice beyond 45 days (MSMED Act §15); extra haircut.",
-	"MSMED_TERMS_OVER_45_DAYS":     "The agreed credit period is over 45 days, longer than the MSMED Act allows.",
+	"MSMED_LATE_PAYER":             "The buyer has paid, or still owes, a micro or small supplier's invoice beyond 45 days, the most the MSMED Act (§15) allows even by agreement; extra haircut.",
+	"MSMED_TERMS_OVER_45_DAYS":     "The agreed credit period is over 45 days, longer than the MSMED Act allows for micro and small suppliers.",
 	"UNHEDGED_FX_EXPOSURE":         "The unhedged part of a foreign-currency invoice takes a volatility haircut.",
 	"HEDGED_FX_RESIDUAL":           "A fully hedged foreign-currency invoice keeps a small residual volatility haircut.",
 	"HEDGE_OFFSET":                 "The hedged part of a foreign-currency invoice gets most of the volatility haircut back.",
@@ -228,7 +232,7 @@ var Codes = map[string]string{
 	"GUARANTEE_UPLIFT":             "Unallocated guarantee cover offsets haircuts, bounded by them.",
 	"STRESS_GUARANTOR_UNAVAILABLE": "Stress: guarantee cover is ignored.",
 	"EXISTING_FINANCING":           "Already financed or reserved on the shared ledger.",
-	"PLEDGED_VALUE":                "Already pledged as collateral on the shared ledger.",
+	"PLEDGED_VALUE":                "Already hypothecated as security on the shared ledger.",
 	"LEDGER_AVAILABILITY_CAP":      "The estimate cannot exceed what the shared ledger would still accept.",
 	"NETWORK_AVAILABILITY_LIMIT":   "This invoice's lendable value is limited to what the ledger shows available.",
 	// Review flags.
@@ -237,7 +241,7 @@ var Codes = map[string]string{
 	"SINGLE_GROUP_DEPENDENCE": "One buyer group is most of the portfolio.",
 	"OPEN_DISPUTE":            "An invoice is disputed.",
 	"UNCONFIRMED_PAYMENT":     "A payment is reported but not yet confirmed.",
-	"BUYER_PAYS_LATE":         "A buyer pays MSME invoices beyond 45 days.",
+	"BUYER_PAYS_LATE":         "A buyer pays micro or small suppliers beyond 45 days.",
 }
 
 func pct(bps int64) string { return fmt.Sprintf("%.1f%%", float64(bps)/100) }
@@ -578,7 +582,7 @@ func Estimate(in Input) Result {
 		add("BUYER_GROUP_HAS_OVERDUE", -contagionLoss, "Other invoices of a buyer group with an overdue invoice carry an extra %s haircut", pct(p.OverdueContagionBps))
 	}
 	if lateLoss > 0 {
-		add("MSMED_LATE_PAYER", -lateLoss, "Invoices to buyers that pay MSMEs beyond %d days carry an extra %s haircut", p.LatePayerDays, pct(p.LatePayerAddBps))
+		add("MSMED_LATE_PAYER", -lateLoss, "Invoices to buyers that pay micro and small suppliers beyond %d days carry an extra %s haircut", p.LatePayerDays, pct(p.LatePayerAddBps))
 	}
 	if termsOver45 {
 		add("MSMED_TERMS_OVER_45_DAYS", 0, "Some invoices carry credit periods over 45 days")
@@ -598,7 +602,7 @@ func Estimate(in Input) Result {
 		add("EXISTING_FINANCING", -financed, "%s is already financed or reserved on the shared ledger", FormatINR(financed))
 	}
 	if pledged > 0 {
-		add("PLEDGED_VALUE", -pledged, "%s is already pledged as collateral on the shared ledger", FormatINR(pledged))
+		add("PLEDGED_VALUE", -pledged, "%s is already hypothecated as security on the shared ledger", FormatINR(pledged))
 	}
 	if res.Estimate < model {
 		add("LEDGER_AVAILABILITY_CAP", res.Estimate-model, "Current invoices have only %s unclaimed on the ledger; the estimate cannot exceed it", FormatINR(res.LedgerAvailable))
@@ -648,7 +652,7 @@ func Estimate(in Input) Result {
 		{Label: "Portfolio concentration penalties", Amount: -penalty},
 		{Label: "Guarantee uplift", Amount: uplift, Code: "GUARANTEE_UPLIFT"},
 		{Label: "Already financed or reserved (ledger)", Amount: -financed, Code: "EXISTING_FINANCING"},
-		{Label: "Already pledged (ledger)", Amount: -pledged, Code: "PLEDGED_VALUE"},
+		{Label: "Already hypothecated (ledger)", Amount: -pledged, Code: "PLEDGED_VALUE"},
 		{Label: "Floor at zero", Amount: model - raw},
 		{Label: "Model capacity", Amount: model, Total: true},
 		{Label: "Limited to what the ledger would accept", Amount: res.Estimate - model, Code: "LEDGER_AVAILABILITY_CAP"},

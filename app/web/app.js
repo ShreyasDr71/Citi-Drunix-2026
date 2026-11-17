@@ -79,7 +79,7 @@ function start(s) {
   });
   frame(
     h('h1', {}, 'Capital Jaal'),
-    h('p', { class: 'lede' }, 'A shared network for the claims banks make on an MSME\'s invoices: financing, pledges, guarantees and FX hedges. Four organisations run it on Drunix; each keeps its own copy and its own say.'),
+    h('p', { class: 'lede' }, 'A shared network for the claims banks make on an MSME\'s invoices: financing, hypothecation, guarantee cover and FX hedges. Four organisations run it on Drunix; each keeps its own copy and its own say.'),
     h('p', { class: 'rule-line' }, RULE),
     h('div', { class: 'grid2' },
       h('div', { class: 'panel' },
