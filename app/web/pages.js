@@ -129,7 +129,7 @@ function registerForm(s) {
   return h('div', {}, h('h2', {}, 'Register an invoice'), actionForm({
     title: 'Register invoice', fn: 'RegisterReceivable',
     fields: [
-      { name: 'invoiceNo', label: 'Invoice number', value: `${app.me.short.slice(0, 3).toUpperCase()}/2026/${n}` },
+      { name: 'invoiceNo', label: 'Invoice number', value: `${app.me.short.split(' ').map(w => w[0]).join('').toUpperCase()}/2026/${n}` },
       { name: 'buyer', label: 'Buyer', type: 'select', options: buyers },
       { name: 'ccy', label: 'Currency', type: 'select', options: ['INR', 'USD'], value: 'INR' },
       { name: 'amount', label: 'Amount (₹ or US$)', type: 'money', value: '450000' },
@@ -420,7 +420,8 @@ async function audit(work) {
     clear(box, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Block'), h('th', {}, 'When'), h('th', {}, 'Function'), h('th', {}, 'What happened'), h('th', {}, 'Records'))),
       h('tbody', {}, a.entries.map(e => h('tr', {}, h('td', {}, e.block), h('td', { class: 'small' }, when(e.at)), h('td', { class: 'code' }, e.fn),
         h('td', {}, prettify(e.summary), h('div', { class: 'mono muted' }, e.txId)), h('td', { class: 'small' }, (e.changes || []).map(c => h('div', {}, `${c.action.toLowerCase()} ${c.doc} v${c.version}`))))))));
-    clear(rej, r.entries.length ? h('table', {}, h('tbody', {}, r.entries.map(x => h('tr', {}, h('td', { class: 'small' }, when(x.at)), h('td', { class: 'code' }, x.fn),
+    const refused = r.entries || [];
+    clear(rej, refused.length ? h('table', {}, h('tbody', {}, refused.map(x => h('tr', {}, h('td', { class: 'small' }, when(x.at)), h('td', { class: 'code' }, x.fn),
       h('td', {}, h('span', { class: 'stamp ' + x.outcome }, x.outcome)), h('td', { class: 'code' }, x.code), h('td', { class: 'small' }, x.detail)))))
       : h('p', { class: 'muted' }, 'None yet.'));
   };

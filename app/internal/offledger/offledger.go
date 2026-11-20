@@ -209,7 +209,7 @@ func (s *Store) LogRejection(r Rejection) {
 func (s *Store) Rejections(ws string, limit int) []Rejection {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []Rejection
+	out := []Rejection{} // never nil: an empty list must encode as [], not null
 	for i := len(s.f.Rejections) - 1; i >= 0 && len(out) < limit; i-- {
 		if r := s.f.Rejections[i]; r.WS == ws {
 			out = append(out, r)

@@ -28,7 +28,7 @@ func TestMoney(t *testing.T) {
 
 func facts() *Facts {
 	f := &Facts{}
-	f.Line("Invoice ALD/2026/00012: %s, due 2026-12-30.", f.M(100000000, "INR"))
+	f.Line("Invoice SA/2026/00012: %s, due 2026-12-30.", f.M(100000000, "INR"))
 	f.Line("Available %s; not shown to you %s; short by %s.", f.M(30000000, "INR"), f.M(70000000, "INR"), f.M(20000000, "INR"))
 	f.Line("Export invoice: %s.", f.M(5000000, "USD"))
 	return f
@@ -47,7 +47,7 @@ func TestCheck(t *testing.T) {
 		"- Only ₹3,00,000 is available; claims not shown to you total ₹7,00,000.",
 		"- Only ₹3 lakh is available, ₹2 lakh short.",
 		"- Rs 3,00,000 left of ₹10 lakh.",
-		"- Invoice ALD/2026/00012 is due 2026-12-30.",
+		"- Invoice SA/2026/00012 is due 2026-12-30.",
 		"- The export invoice is US$50,000.",
 		"- You could reserve up to 3 lakh instead.",
 		"- Nothing in the years ahead changes this.", // "rs" inside a word is not rupees
@@ -64,7 +64,7 @@ func TestCheck(t *testing.T) {
 		"- ₹3,00,000 is in dollars US$300,000": "US$300,000",
 		"- Total ₹13,00,000.":                  "₹13,00,000",
 		"- It is due 2026-12-31.":              "2026-12-31",
-		"- See invoice ALD/2026/00099.":        "ALD/2026/00099",
+		"- See invoice SA/2026/00099.":         "SA/2026/00099",
 	} {
 		if bad := Check(text, f); len(bad) != 1 || bad[0] != want {
 			t.Errorf("%q: got %v, want [%s]", text, bad, want)

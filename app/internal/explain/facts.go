@@ -109,7 +109,7 @@ var (
 	// dateRe finds a date, with or without a time.
 	dateRe = regexp.MustCompile(`\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?Z?)?`)
 	// idRe finds an identifier: letters and digits together, such as an
-	// invoice number (ALD/2026/00012) or a claim ID.
+	// invoice number (SA/2026/00012) or a claim ID.
 	idRe = regexp.MustCompile(`[\w/.-]*(?:[A-Za-z][\w/.-]*\d|\d[\w/.-]*[A-Za-z])[\w/.-]*`)
 	// numRe finds any other number.
 	numRe = regexp.MustCompile(`\d[\d,]*(?:\.\d+)?`)

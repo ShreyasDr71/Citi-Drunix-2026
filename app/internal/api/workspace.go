@@ -328,7 +328,7 @@ func (s *Server) seed(ctx context.Context, ws string, p *progress) error {
 				"maxRatioBps": 7500, "expiresAt": stamp(180 * 24 * time.Hour), "transferable": true}, nil)
 			if err == nil {
 				gteID, _ = out["id"].(string)
-				p.step("Meridian Fund issued ₹10,00,000 of cover for Aldermann Brakes, payable to BankA")
+				p.step("Guarantor A issued ₹10,00,000 of cover for Supplier A, payable to BankA")
 			}
 			return err
 		},
@@ -343,7 +343,7 @@ func (s *Server) seed(ctx context.Context, ws string, p *progress) error {
 	fx := []model.ClaimType{model.ClaimFinancing, model.ClaimPledge, model.ClaimHedge}
 
 	specs := []invoiceSpec{
-		{key: "K1", supplier: "msme", buyer: "buyer", number: "ALD/2026/0101", amt: model.Amt{Ccy: "INR", Value: 12 * lakh}, issue: -10, due: 50, accept: true, consents: both,
+		{key: "K1", supplier: "msme", buyer: "buyer", number: "SA/2026/0101", amt: model.Amt{Ccy: "INR", Value: 12 * lakh}, issue: -10, due: 50, accept: true, consents: both,
 			then: func(ctx context.Context, ws, id string) error {
 				rsv, err := s.must(ctx, ws, "bankA", "ReserveFinancing", map[string]any{"receivableId": id, "amount": 5 * lakh}, nil)
 				if err != nil {
@@ -357,14 +357,14 @@ func (s *Server) seed(ctx context.Context, ws string, p *progress) error {
 				_, err = s.must(ctx, ws, "bankA", "AttachCover", map[string]any{"claimId": cl["id"], "guaranteeId": gteID, "amount": 3 * lakh}, nil)
 				return err
 			}},
-		{key: "K2", supplier: "msme", buyer: "buyer", number: "ALD/2026/0102", amt: model.Amt{Ccy: "INR", Value: 8 * lakh}, issue: -6, due: 40, accept: true, consents: both,
+		{key: "K2", supplier: "msme", buyer: "buyer", number: "SA/2026/0102", amt: model.Amt{Ccy: "INR", Value: 8 * lakh}, issue: -6, due: 40, accept: true, consents: both,
 			then: func(ctx context.Context, ws, id string) error {
 				tr, th, _ := termsTransient(map[string]any{"simulated": true, "facility": "working-capital line", "advanceRatePct": "70", "reviewMonths": 12})
 				_, err := s.must(ctx, ws, "bankB", "PledgeReceivable", map[string]any{"receivableId": id, "amount": 3 * lakh, "termsHash": th}, tr)
 				return err
 			}},
-		{key: "K3", supplier: "msme", buyer: "buyer2", number: "ALD/2026/0103", amt: model.Amt{Ccy: "INR", Value: 6 * lakh}, issue: -5, due: 55, accept: true, consents: both},
-		{key: "K4", supplier: "msme", buyer: "buyer2", number: "ALD/2026/0071", amt: model.Amt{Ccy: "INR", Value: 2 * lakh}, issue: -80, due: 5, accept: true,
+		{key: "K3", supplier: "msme", buyer: "buyer2", number: "SA/2026/0103", amt: model.Amt{Ccy: "INR", Value: 6 * lakh}, issue: -5, due: 55, accept: true, consents: both},
+		{key: "K4", supplier: "msme", buyer: "buyer2", number: "SA/2026/0071", amt: model.Amt{Ccy: "INR", Value: 2 * lakh}, issue: -80, due: 5, accept: true,
 			then: func(ctx context.Context, ws, id string) error {
 				ref, refHash, err := s.reference(string(model.SourceDomesticTransfer), "")
 				if err != nil {
@@ -379,15 +379,15 @@ func (s *Server) seed(ctx context.Context, ws string, p *progress) error {
 				_, err = s.must(ctx, ws, "msme", "ConfirmPayment", map[string]any{"evidenceId": ev["id"]}, nil)
 				return err
 			}},
-		{key: "K5", supplier: "msme", buyer: "buyer2", number: "ALD/2026/0104", amt: model.Amt{Ccy: "INR", Value: 3 * lakh}, issue: -2, due: 60},
-		{key: "K6", supplier: "msme", buyer: "usbuyer", number: "ALD/EXP/2026/007", amt: model.Amt{Ccy: "USD", Value: 20_000 * usd}, issue: -20, due: 70, export: -18, accept: true,
+		{key: "K5", supplier: "msme", buyer: "buyer2", number: "SA/2026/0104", amt: model.Amt{Ccy: "INR", Value: 3 * lakh}, issue: -2, due: 60},
+		{key: "K6", supplier: "msme", buyer: "usbuyer", number: "SA/EXP/2026/007", amt: model.Amt{Ccy: "USD", Value: 20_000 * usd}, issue: -20, due: 70, export: -18, accept: true,
 			consents: map[string][]model.ClaimType{"bankA": fx, "bankB": {model.ClaimFinancing, model.ClaimHedge}},
 			then: func(ctx context.Context, ws, id string) error {
 				tr, th, _ := termsTransient(map[string]any{"simulated": true, "product": "FX forward", "forwardRate": "83.95", "settlementDays": 90})
 				_, err := s.must(ctx, ws, "bankA", "BookHedge", map[string]any{"receivableId": id, "amount": 8_000 * usd, "termsHash": th}, tr)
 				return err
 			}},
-		{key: "N1", supplier: "exporter", buyer: "usbuyer", number: "LUC/EXP/2026/031", amt: model.Amt{Ccy: "USD", Value: 30_000 * usd}, issue: -15, due: 75, export: -14, accept: true,
+		{key: "N1", supplier: "exporter", buyer: "usbuyer", number: "SB/EXP/2026/031", amt: model.Amt{Ccy: "USD", Value: 30_000 * usd}, issue: -15, due: 75, export: -14, accept: true,
 			consents: map[string][]model.ClaimType{"bankA": fx, "bankB": fx}},
 	}
 	var chains []func() error

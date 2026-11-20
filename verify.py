@@ -89,7 +89,7 @@ def outcome(r):
 
 def new_invoice(api, tag, value=9 * LAKH, consents=("bankA", "bankB")):
     r = api.tx("msme", "RegisterReceivable", {"buyer": "buyer", "amt": {"ccy": "INR", "value": value},
-                                               "issueDate": day(), "dueDate": day(45)}, invoiceNo=f"ALD/VERIFY/{tag}")
+                                               "issueDate": day(), "dueDate": day(45)}, invoiceNo=f"SA/VERIFY/{tag}")
     if r.get("outcome") != "COMMITTED":
         raise RuntimeError(f"register {tag}: {outcome(r)} {r.get('detail', '')}")
     rid = r["result"]["id"]
@@ -143,13 +143,13 @@ def parity(api):
     inv = next(r for r in snap["receivables"] if r["id"] == rid)
 
     # B10: the same invoice number cannot be registered twice.
-    r = api.tx("msme", "RegisterReceivable", {"buyer": "buyer", "amt": {"ccy": "INR", "value": 9 * LAKH}, "issueDate": day(), "dueDate": day(45)}, invoiceNo="ALD/VERIFY/P1")
+    r = api.tx("msme", "RegisterReceivable", {"buyer": "buyer", "amt": {"ccy": "INR", "value": 9 * LAKH}, "issueDate": day(), "dueDate": day(45)}, invoiceNo="SA/VERIFY/P1")
     check("B10 duplicate invoice refused", r.get("code") == "DUPLICATE_INVOICE", outcome(r))
     # B4: a lender without consent cannot claim.
     r = api.tx("bankB", "ReserveFinancing", {"receivableId": rid, "amount": LAKH})
     check("B4 claim without consent refused", r.get("code") == "NOT_AUTHORISED_BY_SUPPLIER", outcome(r))
     # B3: only the buyer accepts.
-    rid2 = api.tx("msme", "RegisterReceivable", {"buyer": "buyer", "amt": {"ccy": "INR", "value": LAKH}, "issueDate": day(), "dueDate": day(30)}, invoiceNo="ALD/VERIFY/P2")["result"]["id"]
+    rid2 = api.tx("msme", "RegisterReceivable", {"buyer": "buyer", "amt": {"ccy": "INR", "value": LAKH}, "issueDate": day(), "dueDate": day(30)}, invoiceNo="SA/VERIFY/P2")["result"]["id"]
     r = api.tx("buyer2", "AcceptReceivable", {"receivableId": rid2})
     check("B3 only the buyer accepts", r.get("code") == "NOT_THE_BUYER", outcome(r))
     # T2: a stale screen is refused.
@@ -188,7 +188,7 @@ def parity(api):
 
     # L6: erasure leaves an unresolvable fingerprint.
     sub = api.call("GET", f"/api/subject/{inv['fingerprint']}?as=msme")
-    check("L6 fingerprint resolves off-ledger", sub.get("fields", {}).get("number") == "ALD/VERIFY/P1")
+    check("L6 fingerprint resolves off-ledger", sub.get("fields", {}).get("number") == "SA/VERIFY/P1")
     api.call("POST", f"/api/erase/{inv['fingerprint']}?as=msme")
     sub = api.call("GET", f"/api/subject/{inv['fingerprint']}?as=msme")
     check("L6 erased subject no longer resolves", sub.get("erased") is True)

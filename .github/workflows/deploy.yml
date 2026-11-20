@@ -3,7 +3,9 @@ name: deploy
 # Manual deploy to the demo server. No SSH and no stored cloud keys: GitHub
 # signs in to AWS with OIDC, starts the instance if it is stopped, and runs
 # deploy/up.sh there through SSM Run Command, pulling the images that
-# images.yml pushed. One-time setup is in docs/DEPLOY.md.
+# images.yml pushed. It replaces only JAAL_IMAGE_PREFIX and JAAL_TAG in
+# /etc/capitaljaal.env; every other line there (JAAL_SITE, OPENROUTER_API_KEY)
+# is kept. One-time setup is in docs/DEPLOY.md.
 #
 # Repository variables: AWS_DEPLOY_ROLE_ARN, AWS_REGION, JAAL_INSTANCE_ID.
 
@@ -69,7 +71,9 @@ jobs:
               "echo \($bundle) | base64 -d | tar -xzf - -C /home/ubuntu/capitaljaal",
               "chown -R ubuntu:ubuntu /home/ubuntu/capitaljaal",
               "chmod +x /home/ubuntu/capitaljaal/deploy/up.sh",
-              "printf \"JAAL_IMAGE_PREFIX=%s\nJAAL_TAG=%s\n\" \($prefix) \($tag) > /etc/capitaljaal.env",
+              "touch /etc/capitaljaal.env && sed -i \"/^JAAL_IMAGE_PREFIX=/d;/^JAAL_TAG=/d\" /etc/capitaljaal.env",
+              "printf \"JAAL_IMAGE_PREFIX=%s\nJAAL_TAG=%s\n\" \($prefix) \($tag) >> /etc/capitaljaal.env",
+              "chown root:ubuntu /etc/capitaljaal.env && chmod 640 /etc/capitaljaal.env",
               "cp /home/ubuntu/capitaljaal/deploy/capitaljaal.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable capitaljaal",
               "echo \($token) | sudo -u ubuntu docker login ghcr.io -u \($actor) --password-stdin",
               "rc=0; sudo -u ubuntu /home/ubuntu/capitaljaal/deploy/up.sh || rc=$?; sudo -u ubuntu docker logout ghcr.io; exit $rc"
