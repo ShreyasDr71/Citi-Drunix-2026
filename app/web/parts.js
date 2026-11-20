@@ -1,5 +1,7 @@
-// Reusable pieces: the capacity bar, outcome stamps, and action forms.
+// Reusable pieces: the capacity bar, outcome stamps, action forms and AI
+// explanations.
 import { h, money, api, toMinor } from './lib.js';
+import { app } from './app.js';
 
 const kinds = { FINANCING: 'fin', PLEDGE: 'plg', HEDGE: 'hdg' };
 
@@ -41,14 +43,16 @@ export function legend() {
 }
 
 // outcome renders one write's result: the stamp, the code and its reason,
-// and for a commit, its block and how long it took.
+// and for a commit, its block and how long it took. A refusal can be
+// explained on request; sent is the request that was refused.
 const verdicts = { COMMITTED: 'Accepted', REJECTED: 'Refused', INVALID: 'Invalid' };
-export function outcome(res) {
+export function outcome(res, sent) {
   if (!res) return null;
   const parts = [h('span', { class: 'stamp ' + res.outcome, title: res.outcome }, verdicts[res.outcome] || res.outcome)];
   if (res.code) parts.push(' ', h('span', { class: 'code' }, res.code));
   const box = h('div', { class: 'outcome' }, h('div', {}, parts));
   if (res.reason) box.append(h('p', { class: 'small' }, res.reason));
+  if (res.outcome === 'REJECTED' && res.code && sent && aiOn()) box.append(explainRefusal(res, sent));
   if (res.outcome === 'COMMITTED' && res.block) {
     const ms = (res.endorseMs || 0) + (res.commitMs || 0);
     box.append(h('div', { class: 'timing' }, `Block ${res.block}, ${(ms / 1000).toFixed(1)} s`));
@@ -98,8 +102,9 @@ export function actionForm({ title, fn, fields, ccy = 'INR', build, onDone, open
     }
     btn.disabled = true; btn.textContent = 'Sending to the network…';
     try {
-      const res = await api('/api/tx/' + fn, { body: build(v) });
-      out.replaceChildren(outcome(res));
+      const sent = build(v);
+      const res = await api('/api/tx/' + fn, { body: sent });
+      out.replaceChildren(outcome(res, sent));
       if (res.outcome === 'COMMITTED' && onDone) { flash = { res, at: Date.now() }; onDone(res); }
     } catch (err) {
       out.replaceChildren(h('p', { class: 'small' }, err.message));
@@ -108,4 +113,56 @@ export function actionForm({ title, fn, fields, ccy = 'INR', build, onDone, open
     }
   });
   return h('details', { class: 'act' + (danger ? ' undo' : ''), open }, h('summary', {}, title), form);
+}
+
+// ------------------------------------------------------------ AI explanations
+// Advisory only: the ledger's rules decide; these put the decision into
+// words. The server builds the model's facts from the signed-in
+// participant's own view and checks every figure in the reply against them.
+
+export const aiOn = () => Boolean(app.ai && app.ai.enabled);
+
+// aiAnswer shows one explanation: its points, where it came from, and the
+// exact facts the model was given.
+export function aiAnswer(r) {
+  return h('div', { class: 'ai' },
+    h('ul', { class: 'ai-points' }, r.points.map(p => h('li', {}, p))),
+    h('p', { class: 'ai-foot' }, `Written by AI (${r.model}) from what you can see${r.cached ? '; saved from an earlier request with the same figures' : ''}. Every figure was checked against the ledger. Information, not a credit decision.`),
+    h('details', {}, h('summary', { class: 'small' }, 'What the AI was given'), h('pre', { class: 'mono ai-facts' }, r.facts)));
+}
+
+// askAI runs one explanation from a button: progress on the button, and the
+// answer (or the error) in box. It returns whether it succeeded.
+export async function askAI(btn, box, path, body) {
+  const label = btn.lastChild.textContent;
+  btn.disabled = true; btn.lastChild.textContent = ' Writing…';
+  try {
+    box.replaceChildren(aiAnswer(await api(path, { body })));
+    btn.lastChild.textContent = label;
+    return true;
+  } catch (err) {
+    box.replaceChildren(h('p', { class: 'small ai-err' }, err.message));
+    btn.lastChild.textContent = ' Try again';
+    return false;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// aiButton is a ghost button marked with the AI tag.
+export const aiButton = label => h('button', { class: 'btn ghost ai-btn', type: 'button' }, h('span', { class: 'ai-tag' }, 'AI'), ' ' + label);
+
+// explainRefusal sits inside a refused outcome, under the code's reason.
+function explainRefusal(res, sent) {
+  const req = sent.req || {};
+  const box = h('div');
+  const btn = aiButton('Explain this refusal');
+  btn.addEventListener('click', async () => {
+    const ok = await askAI(btn, box, `/api/ai/refusal?as=${encodeURIComponent(sent.as)}`, {
+      fn: res.fn, code: res.code, receivableId: req.receivableId || '', claimId: req.claimId || '',
+      amount: Number.isFinite(req.amount) ? req.amount : 0,
+    });
+    if (ok) btn.remove();
+  });
+  return h('div', { class: 'ai-slot' }, btn, box);
 }

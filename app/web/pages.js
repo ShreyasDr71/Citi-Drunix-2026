@@ -1,7 +1,7 @@
 // The console's pages. Each reads from the signed-in participant's own
 // organisation's database, through the API's need-to-know views.
 import { h, clear, api, money, amt, when, today, status, prettify } from './lib.js';
-import { capBar, legend, actionForm, claimLabel, outcome, takeFlash } from './parts.js';
+import { capBar, legend, actionForm, claimLabel, outcome, takeFlash, aiOn, askAI, aiButton } from './parts.js';
 import { app, every, rerender, navLabel, openAs } from './app.js';
 
 const q = p => `${p}${p.includes('?') ? '&' : '?'}as=${encodeURIComponent(app.me.id)}`;
@@ -64,6 +64,7 @@ async function overview(work) {
   clear(work,
     h('h1', {}, app.me.short),
     h('div', { class: 'stats' }, stats.map(([l, v]) => h('div', {}, h('b', {}, v), h('span', {}, l)))),
+    summaryPanel(),
     h('div', { class: 'grid2' },
       workPanel(s),
       h('div', { class: 'panel' }, h('h2', {}, 'Recent activity'), feed,
@@ -75,6 +76,24 @@ async function overview(work) {
   };
   await load();
   every(4000, load);
+}
+
+// summaryPanel sits between the figures and the work queue, full width: one
+// line until asked, then a few checked points about everything this page
+// shows. It is written only on request, never on page load.
+function summaryPanel() {
+  if (!aiOn()) return null;
+  const box = h('div');
+  const btn = aiButton('Summarise my position');
+  btn.addEventListener('click', async () => {
+    if (await askAI(btn, box, q('/api/ai/summary'), {})) btn.lastChild.textContent = ' Summarise again';
+  });
+  return h('div', { class: 'panel ai-panel' },
+    h('div', { class: 'ai-head' },
+      h('div', {}, h('h2', {}, 'Summary'),
+        h('p', { class: 'small muted' }, `What needs you and where your invoices stand, from what ${app.me.short} can see.`)),
+      btn),
+    box);
 }
 
 function invoiceTable(s, rows, onPick, selected) {
@@ -380,6 +399,9 @@ function scenarioCard(id, info, setUpButton) {
       h('span', {}, h('i', { class: fits ? 'fits' : 'over' }), `BankB ${money(ask, ccy)}`),
       h('span', { class: 'of' }, `of ${money(total, ccy)}`)),
     h('ol', { class: 'moves' }, moves),
+    aiOn() && info.moves.some(m => m.expect !== 'COMMITTED')
+      ? h('p', { class: 'small muted' }, h('span', { class: 'ai-tag' }, 'AI'), ' After the refusal, click Explain this refusal.')
+      : null,
     info.receivableId
       ? h('div', { class: 'scard-go' }, h('span', { class: 'small muted' }, info.invoiceNo),
         h('button', { class: 'btn', onclick: () => openAs('bankB', '#/invoices/' + info.receivableId) }, 'Open as BankB'))

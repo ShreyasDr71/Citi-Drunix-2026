@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"capitaljaal/app/internal/cast"
+	"capitaljaal/app/internal/explain"
 	"capitaljaal/app/internal/fabric"
 	"capitaljaal/app/internal/offledger"
 	"capitaljaal/app/internal/state"
@@ -52,6 +53,9 @@ type Config struct {
 	// Requests made straight to the app's port, which is published on
 	// loopback only, are the operator's and are never limited.
 	WritesPerMinute int
+	// AI writes advisory explanations (refusals, summaries). Nil means the
+	// feature is off and the UI hides it.
+	AI *explain.Service
 }
 
 // Server is the API.
@@ -112,6 +116,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/erase/{ref}", s.erase)
 	m.HandleFunc("GET /api/demo", s.demoList)
 	m.HandleFunc("POST /api/demo/{id}", s.demo)
+	m.HandleFunc("GET /api/ai", s.aiStatus)
+	m.HandleFunc("POST /api/ai/refusal", s.explainRefusal)
+	m.HandleFunc("POST /api/ai/summary", s.explainSummary)
 	if s.ui != nil {
 		files := http.FileServerFS(s.ui)
 		m.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

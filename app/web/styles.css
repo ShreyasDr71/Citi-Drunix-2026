@@ -187,6 +187,26 @@ tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .code { font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .timing { font-size: 12px; color: var(--muted); margin-top: 6px; }
 
+/* AI explanations: advisory, so set apart by a quiet tag and a rule, never
+   styled like an outcome stamp */
+.ai-tag {
+  display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; line-height: 16px;
+  padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-2);
+}
+.btn.ai-btn { display: inline-flex; align-items: center; gap: 2px; }
+.ai-slot { margin-top: 10px; }
+.ai { border-left: 3px solid var(--accent); padding: 2px 0 2px 12px; margin-top: 10px; }
+.ai-points { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.ai-points li { max-width: 72ch; }
+.ai-foot { font-size: 12.5px; color: var(--muted); margin: 10px 0 4px; max-width: 72ch; }
+.ai-facts { white-space: pre-wrap; word-break: break-word; background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 10px; margin: 6px 0 0; }
+.ai-err { color: var(--red); margin: 8px 0 0; }
+.ai-panel { margin: 0 0 24px; }
+.ai-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ai-head h2 { margin: 0 0 2px; }
+.ai-head p { margin: 0; }
+.ai-panel .ai { margin-top: 14px; }
+
 /* forms */
 .actions { border: 1px solid var(--rule); border-radius: 8px; background: var(--card); overflow: hidden; }
 details.act { border-bottom: 1px solid var(--rule); }

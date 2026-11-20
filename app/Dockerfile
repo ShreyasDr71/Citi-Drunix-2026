@@ -15,6 +15,9 @@ RUN mkdir -p /out/licenses && find vendor -type f \( -iname 'LICENSE*' -o -iname
 FROM debian:bookworm-slim
 RUN useradd -u 10001 -M -s /usr/sbin/nologin app && mkdir -p /data && chown 10001:10001 /data
 COPY --from=build /out/jaal-app /usr/local/bin/jaal-app
+# Root certificates, for the one outbound HTTPS call (OpenRouter, only
+# when AI explanations are switched on).
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/licenses /licenses
 USER 10001
 VOLUME /data

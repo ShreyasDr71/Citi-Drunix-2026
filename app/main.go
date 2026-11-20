@@ -10,6 +10,11 @@
 //	CHAINCODE     chaincode name (default jaal)
 //	DOMAIN        organisation domain (default jaal.test)
 //	WRITES_PER_MINUTE  write limit per public client address (default 0: none)
+//	OPENROUTER_API_KEY turns on AI explanations (refusals, summaries); unset: off
+//	AI_MODEL           OpenRouter models for them, comma-separated, first preferred
+//	                   (default: free models, see explain.DefaultModels)
+//	AI_CALLS_PER_HOUR  explanations per public client address per hour (default 20)
+//	AI_CALLS_PER_DAY   explanations per day across all callers (default 300)
 package main
 
 import (
@@ -28,6 +33,7 @@ import (
 
 	"capitaljaal/app/internal/api"
 	"capitaljaal/app/internal/cast"
+	"capitaljaal/app/internal/explain"
 	"capitaljaal/app/internal/fabric"
 	"capitaljaal/app/internal/offledger"
 	"capitaljaal/app/internal/state"
@@ -111,9 +117,20 @@ func main() {
 		log.Fatalf("WRITES_PER_MINUTE must be a non-negative whole number")
 	}
 
+	var ai *explain.Service
+	if key := os.Getenv("OPENROUTER_API_KEY"); key != "" {
+		perHour, err1 := strconv.Atoi(env("AI_CALLS_PER_HOUR", "20"))
+		perDay, err2 := strconv.Atoi(env("AI_CALLS_PER_DAY", "300"))
+		if err1 != nil || err2 != nil || perHour < 0 || perDay < 0 {
+			log.Fatalf("AI_CALLS_PER_HOUR and AI_CALLS_PER_DAY must be non-negative whole numbers")
+		}
+		ai = explain.New(explain.NewOpenRouter(key, os.Getenv("AI_MODEL")), explain.Limits{PerHour: perHour, PerDay: perDay})
+		log.Printf("AI explanations on (model %s, %d per address per hour, %d per day)", ai.Model(), perHour, perDay)
+	}
+
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.New(api.Config{Orderers: orderers, Peers: peers, WritesPerMinute: writesPerMinute}, fab, db, off, UI()).Handler(),
+		Handler:           api.New(api.Config{Orderers: orderers, Peers: peers, WritesPerMinute: writesPerMinute, AI: ai}, fab, db, off, UI()).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

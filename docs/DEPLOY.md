@@ -55,12 +55,17 @@ Set these in the environment or in `/etc/capitaljaal.env`.
 | `JAAL_WRITES_PER_MINUTE` | `60` | Write limit per visitor address |
 | `JAAL_IMAGE_PREFIX` | unset (build on the server) | Registry path to pull images from |
 | `JAAL_TAG` | `latest` | Image tag to pull |
+| `OPENROUTER_API_KEY` | unset (AI explanations off) | Turns on the advisory AI explanations |
+| `AI_MODEL` | free Nemotron and Gemma models (see `explain.DefaultModels`) | OpenRouter models for them, comma-separated, first preferred |
+| `AI_CALLS_PER_HOUR` | `20` | AI explanations per visitor address per hour |
+| `AI_CALLS_PER_DAY` | `300` | AI explanations per day, all visitors together |
 
 ## Protections on a public demo
 
 - **Separate workspaces:** every visitor gets their own seeded workspace; one visitor cannot change another's records.
 - **Workspace limit:** 30 new workspaces per address per hour.
 - **Write limit:** 60 writes per address per minute through the public link; a refused request gets HTTP 429 with `Retry-After`. Requests made on the server to the loopback port are the operator's and are not limited, which is how `verify.py` runs its races.
+- **AI spend cap:** AI explanations run only on a click, are cached for 30 minutes, and are capped per address and per day (see Settings).
 - **No operations controls:** the app cannot stop or start any container. No container mounts the Docker socket. The failure tests are run by the operator on the server.
 
 ## Check it

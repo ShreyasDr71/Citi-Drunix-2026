@@ -5,12 +5,14 @@ import { h, clear, api, store } from './lib.js';
 import { pages, workItems } from './pages.js';
 
 const root = document.getElementById('root');
-export const app = { cast: null, members: {}, me: null, ws: null, timer: null };
+export const app = { cast: null, members: {}, me: null, ws: null, timer: null, ai: null };
 
 const orgOrder = ['TradeMSP', 'BankAMSP', 'BankBMSP', 'NetworkMSP'];
 
 async function boot() {
   app.cast = await api('/api/cast');
+  // Whether AI explanations are on here; when off, nothing about them shows.
+  app.ai = await api('/api/ai').catch(() => ({ enabled: false }));
   for (const m of app.cast.members) app.members[m.id] = m;
   await gate();
 }

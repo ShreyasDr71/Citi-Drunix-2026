@@ -77,6 +77,23 @@ After changing the chaincode, re-vendor it into the app: `cd app && go mod vendo
 
 To put it on a public server with HTTPS, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
+## AI explanations (optional, advisory)
+
+With `OPENROUTER_API_KEY` set (in a git-ignored `.env`, or `/etc/capitaljaal.env` on a server), two buttons appear. Without a key, nothing about them is shown.
+
+- **Explain this refusal**, inside a refused write's outcome: why the network said no, and what would fit instead.
+- **Summarise my position**, at the top of Home: what needs you, then where your invoices stand.
+
+The rules decide; the model only puts their decision into words. It is never on the write path, and it is called only when someone clicks.
+
+- **It sees only what you see.** The facts sent to the model are built from the same need-to-know view as the screen. BankB's facts say "claims not shown to you: ₹7,00,000", never who holds them, because the model never receives that. Each answer has a "What the AI was given" panel showing exactly what was sent.
+- **It does no arithmetic.** Totals and shortfalls are computed in Go, in paise, and given to the model as text.
+- **Every figure is checked.** Each amount, date, ID and number in a reply must appear in the facts (₹3 lakh and ₹3,00,000 count as the same). A reply that fails is retried once, then withheld.
+- **Rupees on a dollar invoice, computed in code.** Foreign-currency facts carry rupee equivalents at the network's attested reference rate (never a bank's private forward rate), rounded to ₹1,000 and called indicative. A stale rate gives none.
+- **It costs nothing and is capped.** It uses free OpenRouter models, with fallbacks (`AI_MODEL`, comma-separated). Answers are cached for 30 minutes; each public address gets 20 an hour and the server 300 a day (`AI_CALLS_PER_HOUR`, `AI_CALLS_PER_DAY`).
+
+The capacity estimate stays rules-based, with no AI. On the demo, the facts go to OpenRouter's free models, which is acceptable only because every record is fictional. For a pilot, each bank would run the model inside its own boundary rather than send its view to an outside service.
+
 ## What was measured
 
 On the demo server (AWS Mumbai, 2 vCPUs, 8 GiB of memory, all 29 containers on the one host), on 16 November 2026. Reproduce with `python3 verify.py --pairs 1000`.
@@ -130,6 +147,7 @@ A write takes about 2.3 seconds end to end, nearly all of it between ordering an
   - `state`: SQL reads on the viewing organisation's own database;
   - `offledger`: names, GSTINs, documents and payment references, kept off the ledger and erasable;
   - `risk`: the capacity estimate (rules-based, explained, no AI);
+  - `explain`: the optional AI explanations: facts, the number check, limits, the OpenRouter client;
   - `api`: per-visitor workspaces, need-to-know views, the race, Demo Mode, the write limit;
   - `web`: the UI, plain HTML, CSS and JavaScript embedded in the binary.
 - **`deploy/`, `docker-compose.deploy.yml`:** the public layer: Caddy with automatic HTTPS, and a start script.

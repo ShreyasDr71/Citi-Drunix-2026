@@ -604,6 +604,12 @@ services:
       ADDR: ":8080"
       NETWORK_DIR: /network
       DATA_DIR: /data
+      # AI explanations (advisory). Off unless a key is set, e.g. in a
+      # git-ignored .env file or /etc/capitaljaal.env on the server.
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_CALLS_PER_HOUR: ${AI_CALLS_PER_HOUR:-20}
+      AI_CALLS_PER_DAY: ${AI_CALLS_PER_DAY:-300}
     volumes: [ *network-ro, "app-data:/data" ]
     ports: [ "127.0.0.1:${JAAL_PORT:-8480}:8080" ]
     read_only: true
