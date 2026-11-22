@@ -56,6 +56,8 @@ type insightView struct {
 	Names        map[string]string `json:"names"`
 	Notes        map[string]string `json:"notes"`
 	Defaults     insight.DPParams  `json:"defaults"`
+	// InvoiceNos maps the drawing power\'s receivable IDs to invoice numbers.
+	InvoiceNos map[string]string `json:"invoiceNos"`
 }
 
 // insight is one MSME as its lender (or the MSME itself) sees it: drawing
@@ -134,6 +136,17 @@ func (s *Server) insightFor(ws string, v viewer, msme string, q url.Values) insi
 	dp := insight.DrawingPower(insight.DPInput{Lender: v.ID, MSME: msme, AsOf: day(0), Now: stamp(0), Declared: declared, Params: p,
 		Receivables: wd.Receivables, Claims: wd.Claims, Consents: wd.Consents})
 	out.DrawingPower = &dp
+	out.InvoiceNos = map[string]string{}
+	for _, l := range dp.Lines {
+		for _, r := range wd.Receivables {
+			if r.ID != l.ReceivableID {
+				continue
+			}
+			if sub, ok := s.off.Subject(r.Fingerprint); ok && sub.Fields["number"] != "" {
+				out.InvoiceNos[r.ID] = sub.Fields["number"]
+			}
+		}
+	}
 	return out
 }
 

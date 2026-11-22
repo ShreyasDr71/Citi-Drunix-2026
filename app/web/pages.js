@@ -370,7 +370,8 @@ function estimateView(r, codes) {
 const insightFor = (msme, extra = {}) => api(q('/api/insight?' + new URLSearchParams({ msme, ...extra })));
 const pct = bps => (bps / 100).toFixed(bps % 100 ? 2 : 0) + '%';
 const countKeys = new Set(['refusals', 'lenders', 'disputed', 'open', 'overdue']);
-const figure = (k, v) => countKeys.has(k) ? String(v) : money(v);
+const figure = (k, v) => countKeys.has(k) ? String(v) : money(Math.round(v / 100) * 100);
+const figureOrder = ['refusals', 'lenders', 'issued', 'declared', 'recent', 'monthlyBefore', 'disputed', 'open', 'overdue', 'value'];
 const figureLabels = { refusals: 'refused requests', lenders: 'lenders', issued: 'invoiced, last 12 months', declared: 'declared turnover',
   recent: 'last 30 days', monthlyBefore: 'monthly average before', disputed: 'disputed', open: 'open', overdue: 'overdue', value: 'overdue value' };
 
@@ -456,7 +457,7 @@ function dpView(v, msme, run) {
       h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Buyer'), h('th', { class: 'num' }, 'Value'), h('th', { class: 'num' }, 'Others\' claims'), h('th', { class: 'num' }, 'Your financing'),
         h('th', { class: 'num' }, 'Your charge'), h('th', { class: 'num' }, 'Unclaimed'), h('th', { class: 'num' }, 'Eligible'), h('th', {}, 'Why not'))),
       h('tbody', {}, d.lines.map(l => h('tr', {},
-        h('td', {}, h('a', { href: '#/invoices/' + l.receivableId }, l.receivableId), h('div', { class: 'small muted' }, `due ${l.dueDate}`)),
+        h('td', {}, h('a', { href: '#/invoices/' + l.receivableId }, (v.invoiceNos || {})[l.receivableId] || l.receivableId), h('div', { class: 'small muted' }, `due ${l.dueDate}`)),
         h('td', {}, name(l.buyerId)), h('td', { class: 'num' }, money(l.amount)), h('td', { class: 'num' }, money(l.claimedByOthers)),
         h('td', { class: 'num' }, money(l.ownFinancing)), h('td', { class: 'num' }, money(l.charged)), h('td', { class: 'num' }, money(l.unclaimed)),
         h('td', { class: 'num' }, money(l.eligible)), h('td', { class: 'small' }, l.excluded || '')))))) : h('p', { class: 'muted' }, 'The MSME has opened no invoices to you.'));
@@ -491,7 +492,7 @@ function signalsView(v) {
       h('div', {}, h('span', { class: 'status s-' + (x.severity === 'HIGH' ? 'DISPUTED' : 'REGISTERED') }, x.severity), ' ',
         h('b', {}, x.title + (x.subject ? ': ' + (v.names[x.subject] || x.subject) : ''))),
       h('p', { class: 'small' }, x.detail),
-      h('div', { class: 'stats' }, Object.entries(x.figures).map(([k, n]) => h('div', {}, h('b', {}, figure(k, n)), h('span', {}, figureLabels[k] || k)))),
+      h('div', { class: 'stats' }, figureOrder.filter(k => k in x.figures).map(k => [k, x.figures[k]]).map(([k, n]) => h('div', {}, h('b', {}, figure(k, n)), h('span', {}, figureLabels[k] || k)))),
       h('span', { class: 'code' }, x.code)))) : h('p', { class: 'muted' }, 'No warnings.'),
     h('p', { class: 'small muted' }, v.notes.signals));
 }
