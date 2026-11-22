@@ -89,7 +89,8 @@ func (s *Server) write(ctx context.Context, ws string, m cast.Member, fn string,
 		if info, ok := codes.Lookup(code); ok {
 			res.Reason = info.Reason
 		}
-		s.off.LogRejection(offledger.Rejection{WS: ws, Actor: m.ID, Fn: fn, Outcome: res.Outcome, Code: string(code), Detail: detail})
+		rcv, _ := req["receivableId"].(string)
+		s.off.LogRejection(offledger.Rejection{WS: ws, Actor: m.ID, Fn: fn, Outcome: res.Outcome, Code: string(code), Detail: detail, ReceivableID: rcv})
 		return txResponse{Result: res, Actor: m.ID, ActorMSP: m.MSP}
 	}
 
@@ -295,7 +296,7 @@ func (s *Server) runRace(ctx context.Context, ws string, b raceBody) []txRespons
 			m, _ := cast.Get(l.As)
 			res := s.led.Submit(ctx, pend[i])
 			if !res.OK() {
-				s.off.LogRejection(offledger.Rejection{WS: ws, Actor: m.ID, Fn: res.Fn, Outcome: res.Outcome, Code: string(res.Code), Detail: res.Detail, TxID: res.TxID})
+				s.off.LogRejection(offledger.Rejection{WS: ws, Actor: m.ID, Fn: res.Fn, Outcome: res.Outcome, Code: string(res.Code), Detail: res.Detail, TxID: res.TxID, ReceivableID: b.ReceivableID})
 			}
 			out[i] = txResponse{Result: res, Actor: m.ID, ActorMSP: m.MSP}
 		}()

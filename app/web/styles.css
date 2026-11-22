@@ -306,3 +306,18 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .nodes, .scen { grid-template-columns: 1fr; }
   table { display: block; overflow-x: auto; }
 }
+
+/* whom to pay, drawing power, early warnings */
+.pay { border: 1px solid var(--rule); border-left: 4px solid var(--green); border-radius: 6px; padding: 14px 16px; margin: 14px 0; }
+.pay.assigned { border-left-color: var(--seg-fin); }
+.pay .payee { font-size: 20px; font-weight: 600; margin: 2px 0 6px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.pay .tag { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--rule); border-radius: 10px; padding: 1px 8px; }
+.pay .acct td { padding: 3px 12px 3px 0; border: 0; }
+.rails { margin: 4px 0 10px; padding-left: 18px; }
+.rails li { margin-bottom: 6px; }
+.rails .mono { word-break: break-all; }
+.panel.flag { border-left: 4px solid var(--red); }
+.signals { display: grid; gap: 12px; }
+.sig.HIGH { border-left: 4px solid var(--red); }
+.sig.WATCH { border-left: 4px solid var(--seg-fin); }
+.sig .stats { margin: 4px 0 8px; }
