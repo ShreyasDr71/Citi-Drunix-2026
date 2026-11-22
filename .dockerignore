@@ -1,0 +1,14 @@
+.git
+actionplan.md
+PROBLEMS-SOLVED.md
+judgesmightask.md
+planning/
+.claude/
+CLAUDE.md
+AGENTS.md
+**/node_modules
+**/dist
+*.png
+**/*.test
+**/coverage.out
+**/coverage.html
