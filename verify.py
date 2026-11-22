@@ -213,6 +213,49 @@ def parity(api):
     check("estimate closed to a buyer", e4.get("httpStatus") == 403)
 
 
+def working_capital(api):
+    """Drawing power, whom to pay, track record and early warnings."""
+    print("Working capital")
+    v = api.call("GET", "/api/insight?as=bankA&msme=msme")
+    d = v.get("drawingPower") or {}
+    check("drawing power waterfall adds up",
+          d and d["verified"] == d["claimedByOthers"] + d["ownFinancing"] + d["ineligible"] + d["eligible"]
+          and d["drawingPower"] == d["eligible"] - d["margin"], json.dumps(d)[:300])
+    check("drawing power takes out other lenders' claims", d and d["claimedByOthers"] > 0)
+    check("drawing power names no other lender", "bankB" not in json.dumps(v))
+    check("track record closed to a buyer", api.call("GET", "/api/insight?as=buyer&msme=msme").get("httpStatus") == 403)
+    check("track record open to the MSME itself", "record" in api.call("GET", "/api/insight?as=msme"))
+
+    rid = new_invoice(api, "WC1", value=10 * LAKH)
+    p = api.call("GET", f"/api/pay/{rid}?as=buyer")
+    check("unfinanced invoice is paid to the supplier", p.get("payee") == "msme" and not p.get("assigned"), json.dumps(p)[:200])
+    r = api.tx("bankA", "ReserveFinancing", {"receivableId": rid, "amount": 6 * LAKH})
+    api.tx("bankA", "CommitReservation", {"claimId": r["result"]["id"], "amount": 6 * LAKH})
+    time.sleep(2)
+    p = api.call("GET", f"/api/pay/{rid}?as=buyer")
+    check("financed invoice is paid to the financier", p.get("payee") == "bankA" and p.get("assigned"), json.dumps(p)[:200])
+    check("buyer is not shown who else holds what", p.get("financiers") == [] and p.get("toSupplier") == 0)
+    check("pay instruction closed to a lender", api.call("GET", f"/api/pay/{rid}?as=bankB").get("httpStatus") == 404)
+
+    refused = api.tx("bankB", "ReserveFinancing", {"receivableId": rid, "amount": 5 * LAKH})
+    check("over-claim refused", refused.get("code") == "INSUFFICIENT_AVAILABLE", outcome(refused))
+    v = api.call("GET", "/api/insight?as=bankA&msme=msme")
+    sig = [x for x in v.get("signals", []) if x["code"] == "OVER_CLAIM_REFUSALS"]
+    check("another bank's refusal reaches BankA as an early warning, unnamed", sig and "bankB" not in json.dumps(sig), json.dumps(sig)[:200])
+
+    before = (api.call("GET", "/api/insight?as=bankA&msme=msme").get("drawingPower") or {}).get("chargeable", 0)
+    c = api.call("POST", "/api/charge", {"as": "bankA", "msme": "msme"}, timeout=300)
+    ok = [x for x in c.get("charges", []) if x.get("outcome") == "COMMITTED"]
+    check("charge taken on every unclaimed eligible invoice", c.get("charges") and len(ok) == len(c["charges"]), json.dumps(c)[:300])
+    time.sleep(2)
+    after = api.call("GET", "/api/insight?as=bankA&msme=msme").get("drawingPower") or {}
+    line = next((x for x in after.get("lines", []) if x["receivableId"] == rid), {})
+    check("the new invoice's unclaimed value is now BankA's charge", before > 0 and line.get("chargeable") == 0 and line.get("charged") == 4 * LAKH
+          and after.get("secured", 0) > 0, json.dumps(line))
+    late = api.tx("bankB", "PledgeReceivable", {"receivableId": rid, "amount": 1 * LAKH})
+    check("a later charge by another lender on the same value is refused", late.get("code") == "PLEDGE_EXCEEDS_AVAILABLE", outcome(late))
+
+
 def contested(api, n):
     print(f"Contested pairs ({n})")
     with cf.ThreadPoolExecutor(max_workers=8) as ex:
@@ -315,6 +358,7 @@ def main():
     if session(api):
         scenarios(api)
         parity(api)
+        working_capital(api)
         contested(api, args.pairs)
         if not args.no_failure:
             failure(api)

@@ -1,6 +1,6 @@
 // The console's pages. Each reads from the signed-in participant's own
 // organisation's database, through the API's need-to-know views.
-import { h, clear, api, money, amt, when, today, status, prettify } from './lib.js';
+import { h, clear, api, money, amt, when, today, status, prettify, toMinor } from './lib.js';
 import { capBar, legend, actionForm, claimLabel, outcome, takeFlash, aiOn, askAI, aiButton } from './parts.js';
 import { app, every, rerender, navLabel, openAs } from './app.js';
 
@@ -175,8 +175,9 @@ function detail(side, s, r) {
       acts.push(actionForm({ title: 'Report payment', fn: 'ReportPayment', ccy, open: true,
         fields: [{ name: 'payee', label: 'Paid to', type: 'select', options: (r.payTo || []).map(id => ({ value: id, label: nameOf(s, id) })) },
           { name: 'source', label: 'Rail', type: 'select', options: ccy === 'INR' ? ['DOMESTIC_TRANSFER', 'MANDATE_DEBIT'] : ['CROSS_BORDER_UETR', 'EXPORT_REALISATION'] },
-          { name: 'amount', label: 'Amount', type: 'money', value: String(r.amt.value / 100) }],
-        build: v => tx({ payee: v.payee, source: v.source, amt: { ccy, value: v.amount } }), onDone: refresh }));
+          { name: 'amount', label: 'Amount', type: 'money', value: String(r.amt.value / 100) },
+          { name: 'reference', label: ccy === 'INR' ? 'UTR or mandate reference (blank: simulated)' : 'UETR or certificate reference (blank: simulated)', optional: true }],
+        build: v => tx({ payee: v.payee, source: v.source, amt: { ccy, value: v.amount } }, v.reference ? { reference: v.reference.trim() } : {}), onDone: refresh }));
       acts.push(actionForm({ title: 'Dispute the invoice', fn: 'DisputeReceivable', danger: true, fields: [], build: () => tx({}), onDone: refresh }));
     }
     if (r.status === 'DISPUTED') acts.push(actionForm({ title: 'Resolve the dispute', fn: 'ResolveDispute', fields: [], build: () => tx({}), onDone: refresh }));
@@ -222,6 +223,8 @@ function detail(side, s, r) {
     }
   }
 
+  const payBox = h('div');
+  if ((r.buyer === me || r.supplier === me) && r.status !== 'CANCELLED') payPanel(payBox, side, s, r);
   const termsBox = h('div');
   const claimRows = claims.map(c => h('tr', {},
     h('td', {}, claimLabel(c.type), h('div', { class: 'small muted' }, c.id),
@@ -239,12 +242,43 @@ function detail(side, s, r) {
     claims.length ? h('div', { class: 'tscroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Claim'), h('th', {}, 'Holder'), h('th', { class: 'num' }, 'Outstanding'), h('th', {}, 'Status'))), h('tbody', {}, claimRows)))
       : h('p', { class: 'small muted' }, 'No claims of yours.'),
     termsBox,
+    payBox,
     h('details', {}, h('summary', { class: 'small' }, 'What the ledger holds for this invoice'),
       h('div', { class: 'mono' }, `fingerprint ${r.fingerprint}`), h('div', { class: 'mono' }, `document ${r.docDigest}`), h('div', { class: 'mono' }, `version ${r.version}, last written by ${r.updatedTx}`),
       h('button', { class: 'btn ghost', onclick: () => showDoc(side, r) }, 'Open the off-ledger document'))),
     h('h2', {}, 'What you can do'),
     outcome(takeFlash()),
     acts.length ? h('div', { class: 'actions' }, acts) : h('p', { class: 'muted' }, 'Nothing to do here.'));
+}
+
+// payPanel says whom the invoice is owed to and how to pay it, by the rule
+// the chaincode applies when the payment is reported. The supplier also
+// sees who holds what.
+async function payPanel(box, side, s, r) {
+  let p;
+  try { p = await api(q(`/api/pay/${r.id}`)); } catch (e) { return void clear(box, h('p', { class: 'small muted' }, e.message)); }
+  const name = id => p.names[id] || nameOf(s, id);
+  const sel = side.querySelector('select[name=payee]');
+  if (sel) sel.value = p.payee;
+  const acct = p.account;
+  const row = (k, v) => h('tr', {}, h('td', { class: 'small muted' }, k), h('td', { class: 'mono' }, v));
+  const done = r.status === 'PAID';
+  const holders = [...p.financiers, ...p.charges];
+  clear(box, h('div', { class: 'pay' + (p.assigned ? ' assigned' : '') },
+    h('div', { class: 'small muted' }, done ? 'Owed to' : app.me.id === r.buyer ? 'Pay this invoice to' : 'Your buyer pays this invoice to'),
+    h('div', { class: 'payee' }, name(p.payee), h('span', { class: 'tag' }, p.assigned ? 'financed: owed to the financier' : 'not financed: owed to the supplier')),
+    h('p', { class: 'small' }, p.note),
+    done ? null : h('table', { class: 'acct' }, h('tbody', {},
+      row('Amount', amt(p.amount)), row('Account', acct.accountNumber), row('IFSC', acct.ifsc), row('Reference to quote', p.reference))),
+    done ? null : h('p', { class: 'small muted' }, 'Simulated collection account, one per invoice, in the payee\'s name. Not a real account.'),
+    !done && p.payable ? h('div', {}, h('div', { class: 'small muted' }, 'Rails, and the evidence each gives the network'),
+      h('ul', { class: 'rails' }, p.rails.map(x => h('li', {}, h('b', {}, x.name), ` → ${x.evidence}`,
+        x.note ? h('div', { class: 'small muted' }, x.note) : null,
+        x.intent ? h('div', { class: 'mono small' }, x.intent) : null)))) : null,
+    !p.payable && !done ? h('p', { class: 'small' }, p.why) : null,
+    holders.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Lender'), h('th', {}, 'Holds'), h('th', { class: 'num' }, 'Outstanding'))),
+      h('tbody', {}, holders.map(x => h('tr', {}, h('td', {}, name(x.holder)), h('td', {}, claimLabel(x.type)), h('td', { class: 'num' }, money(x.outstanding, p.amount.ccy))))),
+      p.assigned ? h('tfoot', {}, h('tr', {}, h('td', { colspan: 2 }, 'Owed on to you after financing'), h('td', { class: 'num' }, money(p.toSupplier, p.amount.ccy)))) : null) : null));
 }
 
 async function showTerms(box, c) {
@@ -293,10 +327,12 @@ async function capacity(work) {
   await run();
 }
 
-function estimateView(r, codes) {
-  const scale = Math.max(...r.waterfall.map(x => Math.abs(x.amount)), 1);
+// waterfall draws steps of { label, amount, total, code }: totals from zero,
+// the rest as changes from the running total.
+function waterfall(steps, codes = {}) {
+  const scale = Math.max(...steps.map(x => Math.abs(x.amount)), 1);
   let run = 0;
-  const rows = r.waterfall.map(st => {
+  return h('div', { class: 'panel wf' }, steps.map(st => {
     let left, width;
     if (st.total) { run = st.amount; left = 0; width = st.amount; }
     else if (st.amount < 0) { left = run + st.amount; width = -st.amount; run += st.amount; }
@@ -306,7 +342,10 @@ function estimateView(r, codes) {
       h('span', { title: st.code ? codes[st.code] : '' }, st.label),
       h('div', { class: 'bar' }, h('i', { style: { left: (100 * Math.max(left, 0) / scale) + '%', width: (100 * Math.abs(width) / scale) + '%' } })),
       h('span', { class: 'amt' }, money(st.amount)));
-  });
+  }));
+}
+
+function estimateView(r, codes) {
   return h('div', {},
     h('div', { class: 'grid2' },
       h('div', { class: 'panel' }, h('div', { class: 'small muted' }, 'Indicative estimate'), h('div', { class: 'est' }, money(r.estimate)), status(r.status),
@@ -316,7 +355,7 @@ function estimateView(r, codes) {
       h('div', { class: 'panel' }, h('b', {}, 'Needs a person to look at'),
         r.review.length ? h('ul', {}, r.review.map(x => h('li', { class: 'small' }, x.message))) : h('p', { class: 'small muted' }, 'Nothing flagged.'))),
     h('h2', {}, 'How the estimate is built'),
-    h('div', { class: 'panel wf' }, rows),
+    waterfall(r.waterfall, codes),
     h('h2', {}, 'Reasons, largest effect first'),
     h('table', {}, h('tbody', {}, r.reasons.map(x => h('tr', {}, h('td', {}, h('span', { class: 'code' }, x.code)), h('td', {}, x.message), h('td', { class: 'num' }, x.impact ? money(x.impact) : ''))))),
     h('h2', {}, 'Invoice by invoice'),
@@ -324,6 +363,145 @@ function estimateView(r, codes) {
       h('tbody', {}, r.lines.map(l => h('tr', {}, h('td', {}, l.receivableId, h('div', { class: 'small muted' }, l.ccy)), h('td', {}, l.group),
         h('td', { class: 'num' }, money(l.openInr)), h('td', { class: 'num' }, l.excluded ? 'excluded' : (l.haircutBps / 100).toFixed(1) + '%'),
         h('td', { class: 'num' }, money(l.lendable)), h('td', { class: 'small' }, l.codes.join(', ')))))));
+}
+
+// ------------------------------------------------------------ working capital
+
+const insightFor = (msme, extra = {}) => api(q('/api/insight?' + new URLSearchParams({ msme, ...extra })));
+const pct = bps => (bps / 100).toFixed(bps % 100 ? 2 : 0) + '%';
+const countKeys = new Set(['refusals', 'lenders', 'disputed', 'open', 'overdue']);
+const figure = (k, v) => countKeys.has(k) ? String(v) : money(v);
+const figureLabels = { refusals: 'refused requests', lenders: 'lenders', issued: 'invoiced, last 12 months', declared: 'declared turnover',
+  recent: 'last 30 days', monthlyBefore: 'monthly average before', disputed: 'disputed', open: 'open', overdue: 'overdue', value: 'overdue value' };
+
+// drawing is a working-capital banker's page: the drawing power of a cash
+// credit line from the MSME's invoices on the network, then its track
+// record and early warnings.
+async function drawing(work) {
+  const s = await snap();
+  const msmes = s.participants.filter(p => p.role === 'SUPPLIER');
+  const pick = h('select', {}, msmes.map(m => h('option', { value: m.id }, m.name)));
+  const margin = h('input', { value: '25', inputmode: 'decimal', size: 4 });
+  const age = h('input', { value: '90', inputmode: 'numeric', size: 4 });
+  const declared = h('input', { inputmode: 'decimal', size: 12, placeholder: 'from the statement' });
+  const box = h('div');
+  let declaredFor = null;
+  for (const el of [pick, margin, age, declared]) el.addEventListener('change', () => run());
+  clear(work, h('h1', {}, navLabel('drawing')),
+    h('p', { class: 'lede' }, 'Drawing power for a cash-credit line, from the MSME\'s invoices on the network instead of its monthly book-debt statement. Value another lender has claimed is taken out, because the network shows it.'),
+    h('div', { class: 'row' }, h('label', {}, 'MSME', pick), h('label', {}, 'Margin (%)', margin), h('label', {}, 'Max invoice age (days)', age),
+      h('label', {}, 'Book debts in the latest statement (₹)', declared)),
+    box);
+  async function run() {
+    if (declaredFor !== pick.value) { declared.value = ''; declaredFor = pick.value; }
+    const p = { marginBps: String(Math.round(Number(margin.value) * 100) || 0), maxAgeDays: age.value || '0' };
+    if (declared.value) p.declared = String(toMinor(declared.value));
+    let v;
+    try { v = await insightFor(pick.value, p); } catch (e) {
+      return void clear(box, h('div', { class: 'panel' }, h('p', {}, e.message),
+        h('p', { class: 'small muted' }, 'A lender sees an MSME here once the MSME gives it consent on at least one invoice.')));
+    }
+    if (!declared.value) declared.value = String(v.statement.bookDebts / 100);
+    clear(box, dpView(v, pick.value, run), recordView(v), signalsView(v));
+  }
+  await run();
+}
+
+function dpView(v, msme, run) {
+  const d = v.drawingPower;
+  const name = id => v.names[id] || 'Another participant';
+  const steps = [];
+  if (d.declared > d.verified) steps.push({ label: 'Book debts in the statement', amount: d.declared, total: true },
+    { label: 'Not on the network, or not opened to you', amount: -d.notOnNetwork });
+  steps.push({ label: 'Open invoices the network shows you', amount: d.verified, total: true },
+    { label: 'Financed or charged by other lenders', amount: -d.claimedByOthers },
+    { label: 'Your own invoice financing (funded separately)', amount: -d.ownFinancing },
+    { label: 'Not eligible (see the table)', amount: -d.ineligible },
+    { label: 'Eligible book debts', amount: d.eligible, total: true },
+    { label: `Margin ${pct(d.params.marginBps)}`, amount: -d.margin },
+    { label: 'Drawing power', amount: d.drawingPower, total: true });
+  const out = h('div');
+  const charge = h('button', { class: 'btn', disabled: d.chargeable <= 0 }, `Take a charge on the ${money(d.chargeable)} unclaimed`);
+  charge.addEventListener('click', async () => {
+    charge.disabled = true; charge.textContent = 'Sending to the network…';
+    try {
+      const res = await api('/api/charge', { body: { as: app.me.id, msme, marginBps: d.params.marginBps } });
+      clear(out, h('p', { class: 'small muted' }, res.note), h('table', {}, h('tbody', {}, res.charges.map(c => h('tr', {},
+        h('td', {}, c.receivableId), h('td', { class: 'num' }, money(c.amount)), h('td', {}, outcome(c)))))));
+      setTimeout(run, 4000);
+    } catch (e) { clear(out, h('p', { class: 'small' }, e.message)); charge.disabled = false; }
+  });
+  const gap = d.declared > 0 && d.notOnNetwork > 0;
+  return h('div', {},
+    h('div', { class: 'grid2' },
+      h('div', { class: 'panel' }, h('div', { class: 'small muted' }, 'Drawing power from the network'), h('div', { class: 'est' }, money(d.drawingPower)),
+        h('div', { class: 'stats' },
+          h('div', {}, h('b', {}, money(d.secured)), h('span', {}, 'secured by your charges on the ledger')),
+          h('div', {}, h('b', {}, money(d.unsecured)), h('span', {}, 'unclaimed: another lender could claim it first'))),
+        h('p', { class: 'small' }, 'A charge on the ledger reserves the value: any later claim, by any lender, that would exceed the invoice is refused. Without one, this drawing power holds only for today.'),
+        h('div', {}, charge), out,
+        h('p', { class: 'small muted' }, `Ledger block ${v.block}, ${v.viewOrg}'s own database, as of ${d.asOf}. Margin and age limit are the bank's policy inputs; the defaults are illustrative.`)),
+      h('div', { class: 'panel' + (gap ? ' flag' : '') }, h('b', {}, 'Statement against the network'),
+        d.declared ? h('div', { class: 'stats' },
+          h('div', {}, h('b', {}, money(d.declared)), h('span', {}, 'declared in the statement')),
+          h('div', {}, h('b', {}, money(d.verified)), h('span', {}, 'shown on the network'))) : h('p', { class: 'small muted' }, 'No statement entered.'),
+        gap ? h('p', { class: 'small' }, `${money(d.notOnNetwork)} of the declared book debts is not on the network, or the MSME has not opened it to you. Ask for those invoices to be registered and accepted, or leave them out of drawing power.`)
+          : d.declared ? h('p', { class: 'small' }, 'The network shows at least what the statement declares.') : null,
+        d.foreignSkipped ? h('p', { class: 'small muted' }, `${d.foreignSkipped} foreign-currency invoice(s) left out: a domestic cash-credit line does not draw on them.`) : null,
+        h('p', { class: 'small muted' }, v.notes.turnover))),
+    h('h2', {}, 'How the drawing power is built'),
+    waterfall(steps),
+    h('h2', {}, 'Invoice by invoice'),
+    d.lines.length ? h('div', { class: 'tscroll' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Buyer'), h('th', { class: 'num' }, 'Value'), h('th', { class: 'num' }, 'Others\' claims'), h('th', { class: 'num' }, 'Your financing'),
+        h('th', { class: 'num' }, 'Your charge'), h('th', { class: 'num' }, 'Unclaimed'), h('th', { class: 'num' }, 'Eligible'), h('th', {}, 'Why not'))),
+      h('tbody', {}, d.lines.map(l => h('tr', {},
+        h('td', {}, h('a', { href: '#/invoices/' + l.receivableId }, l.receivableId), h('div', { class: 'small muted' }, `due ${l.dueDate}`)),
+        h('td', {}, name(l.buyerId)), h('td', { class: 'num' }, money(l.amount)), h('td', { class: 'num' }, money(l.claimedByOthers)),
+        h('td', { class: 'num' }, money(l.ownFinancing)), h('td', { class: 'num' }, money(l.charged)), h('td', { class: 'num' }, money(l.unclaimed)),
+        h('td', { class: 'num' }, money(l.eligible)), h('td', { class: 'small' }, l.excluded || '')))))) : h('p', { class: 'muted' }, 'The MSME has opened no invoices to you.'));
+}
+
+function recordView(v) {
+  const r = v.record;
+  const stat = (b, label) => h('div', {}, h('b', {}, b), h('span', {}, label));
+  return h('div', {},
+    h('h2', {}, `Track record: ${v.msmeName || r.msme}`),
+    h('div', { class: 'panel' },
+      h('div', { class: 'stats' },
+        stat(r.invoices, r.since ? `invoices since ${r.since}` : 'invoices'),
+        stat(money(r.value), 'invoiced (INR)'),
+        stat(r.accepted, 'accepted by buyers'),
+        stat(`${r.onTime} of ${r.paid}`, 'paid on time, confirmed on the network'),
+        r.late ? stat(r.lateDays + ' days', `average delay, ${r.late} paid late`) : null,
+        stat(r.overdue, 'overdue now'),
+        stat(r.disputed, 'disputed now'),
+        stat(`${r.repaid} of ${r.financed}`, 'financings repaid through the network'),
+        stat(money(r.openClaims), 'financing and charges open now'),
+        stat(r.overClaimed, 'invoices ever claimed beyond their value')),
+      r.foreign ? h('p', { class: 'small muted' }, `${r.foreign} foreign-currency invoice(s) counted, not in the INR total.`) : null,
+      h('p', { class: 'small' }, v.notes.record),
+      v.sharedWith && v.sharedWith.length ? h('p', { class: 'small muted' }, 'Shared now with: ' + v.sharedWith.map(id => v.names[id] || id).join(', ')) : null));
+}
+
+function signalsView(v) {
+  return h('div', {},
+    h('h2', {}, `Early warnings (${v.signals.length})`),
+    v.signals.length ? h('div', { class: 'signals' }, v.signals.map(x => h('div', { class: 'panel sig ' + x.severity },
+      h('div', {}, h('span', { class: 'status s-' + (x.severity === 'HIGH' ? 'DISPUTED' : 'REGISTERED') }, x.severity), ' ',
+        h('b', {}, x.title + (x.subject ? ': ' + (v.names[x.subject] || x.subject) : ''))),
+      h('p', { class: 'small' }, x.detail),
+      h('div', { class: 'stats' }, Object.entries(x.figures).map(([k, n]) => h('div', {}, h('b', {}, figure(k, n)), h('span', {}, figureLabels[k] || k)))),
+      h('span', { class: 'code' }, x.code)))) : h('p', { class: 'muted' }, 'No warnings.'),
+    h('p', { class: 'small muted' }, v.notes.signals));
+}
+
+// record is the MSME's own view of what its lenders see.
+async function record(work) {
+  const v = await insightFor(app.me.id);
+  clear(work, h('h1', {}, navLabel('record')),
+    h('p', { class: 'lede' }, 'Your history on the network, counted from the ledger rather than typed in. Lenders you give consent to see this page and the warnings below; nobody else does.'),
+    recordView(v), signalsView(v));
 }
 
 // ------------------------------------------------------------ demo
@@ -450,4 +628,4 @@ async function network(work) {
   every(3000, load);
 }
 
-export const pages = { overview, invoices, capacity, demo, audit, network };
+export const pages = { overview, invoices, capacity, drawing, record, demo, audit, network };

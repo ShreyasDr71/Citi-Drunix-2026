@@ -141,7 +141,8 @@ func (s *Server) submit(ctx context.Context, ws string, m cast.Member, fn string
 	req["ws"] = ws
 	res := s.led.Do(ctx, m.Signer, ws, fn, req, transient)
 	if !res.OK() {
-		s.off.LogRejection(offledger.Rejection{WS: ws, Actor: m.ID, Fn: fn, Outcome: res.Outcome, Code: string(res.Code), Detail: res.Detail, TxID: res.TxID})
+		rcv, _ := req["receivableId"].(string)
+		s.off.LogRejection(offledger.Rejection{WS: ws, Actor: m.ID, Fn: fn, Outcome: res.Outcome, Code: string(res.Code), Detail: res.Detail, TxID: res.TxID, ReceivableID: rcv})
 	}
 	return res
 }

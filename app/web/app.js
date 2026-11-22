@@ -140,6 +140,8 @@ const capacityLabel = { SUPPLIER: 'My capacity estimate', LENDER: 'Capacity esti
 function navFor(m) {
   const work = [['overview', 'Home'], ['invoices', invoicesLabel[m.role] || 'Invoices']];
   if (capacityLabel[m.role]) work.push(['capacity', capacityLabel[m.role]]);
+  if (m.role === 'LENDER') work.push(['drawing', 'Drawing power and warnings']);
+  if (m.role === 'SUPPLIER') work.push(['record', 'My track record']);
   return [['Your work', work], ['The network', [['audit', 'Audit trail'], ['network', 'Nodes and health']]]];
 }
 

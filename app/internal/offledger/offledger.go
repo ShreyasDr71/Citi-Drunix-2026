@@ -46,6 +46,9 @@ type Rejection struct {
 	Code    string `json:"code"`
 	Detail  string `json:"detail,omitempty"`
 	TxID    string `json:"txId,omitempty"`
+	// ReceivableID is the invoice the refused request named, if any, so
+	// early warnings can count refusals per MSME.
+	ReceivableID string `json:"receivableId,omitempty"`
 }
 
 // Workspace is one visitor's sandbox on the shared ledger.

@@ -26,6 +26,19 @@ Demo mode sets up each scenario's starting state as real transactions on a fresh
 
 BankB never sees BankA's claim, only what is still available on the invoice.
 
+## What a bank and a buyer do with it
+
+The rule protects each claim when it is made. Four screens put the same ledger to work after that. Each is computed by rules (`app/internal/insight`) from the viewer's own organisation's database, with no AI involved.
+
+| Screen | Who | What it shows |
+|---|---|---|
+| **Drawing power and warnings** | a lender | The drawing power of a cash-credit line, built from the MSME's invoices on the network rather than its monthly book-debt statement. The waterfall starts from the declared statement, takes out what the network does not show, then other lenders' claims, the bank's own invoice financing and ineligible invoices (not accepted, disputed, overdue, too old, no consent), then the margin. One button takes a charge (hypothecation) on every unclaimed eligible amount. Each charge is an ordinary write checked by the rule, so from then on another lender's claim on that value is refused. |
+| **Whom to pay** (on each invoice) | the buyer, and the supplier | Whom the invoice is owed to, by the rule `ReportPayment` applies: the supplier until it is financed, then the financier. With several financiers, the largest. It also gives the rails and the evidence each produces (UTR for NEFT, RTGS, IMPS and UPI; mandate reference for NACH; UETR for cross-border), a simulated collection account per invoice, and the reference to quote. The buyer can enter its real UTR when reporting payment. |
+| **Track record** | the MSME, and lenders it has consented to | Invoices, acceptance, on-time payment confirmed on the network, financings repaid through it, and open claims, all counted from ledger records. Withdrawing every consent stops a lender seeing it. |
+| **Early warnings** | the same | Refused over-claims against the MSME's invoices across all lenders in the last 7 days (lenders not named); invoices above declared GST turnover; a sudden jump in invoices to one buyer; disputed and overdue invoices. These are pointers to look at, not decisions. |
+
+The margin and the age limit are the bank's policy inputs; the defaults (25%, 90 days) are illustrative. The book-debt statement and declared turnover are fictional demo inputs held off-ledger. In a pilot they would come from the bank's own records and, with consent, from GST returns. The refusal log that feeds the warnings is the app's own. In a pilot each bank would publish its refusals to the network as pseudonymous events.
+
 ## Architecture
 
 Four organisations (BankA, BankB, Trade, Network) and a three-node Raft ordering service, on unmodified Drunix v1.0.0. The diagram shows one organisation in full; the other three have the same nodes.
