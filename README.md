@@ -14,6 +14,22 @@ The only safeguard before money moves is the seller's declaration. Capital Jaal 
 
 Everything in the demo is fictional: the companies, people, GSTINs and LEIs (built so they can't be valid), invoices and payments. No money moves. The capacity estimate is indicative and uncalibrated, not a credit decision or an offer of finance.
 
+## Live demo
+
+**[https://demo.voidbender.com](https://demo.voidbender.com)**: the full network (4 organisations, 3 Raft orderers) running on AWS Mumbai.
+
+1. Click **Start a workspace**. It seeds in about 25 seconds; every step is a real committed transaction.
+2. Open **Demo mode** and click **Set up all three**.
+3. On each card, click **Open as BankB** and make the claim below. Each form opens with a suggested amount: select it and type over it.
+
+| Card | Action | Amount | Result |
+|---|---|---|---|
+| Accepted | Reserve financing | `500000` | Accepted, ₹1,00,000 left |
+| Refused | Reserve financing | `500000` | Refused: `INSUFFICIENT_AVAILABLE` |
+| Export | Book a hedge | `30000`, then `10000` | Refused: `HEDGE_EXCEEDS_EXPOSURE`, then Accepted |
+
+**Set up again** on any card gives a fresh invoice. **Nodes and health** shows all four organisations at the same block.
+
 ## The demo in three scenarios
 
 Demo mode sets up each scenario's starting state as real transactions on a fresh invoice. The presenter then makes the deciding claim by hand, signed in as BankB.
