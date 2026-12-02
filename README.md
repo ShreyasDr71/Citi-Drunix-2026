@@ -18,6 +18,8 @@ Everything in the demo is fictional: the companies, people, GSTINs and LEIs (bui
 
 **[https://demo.voidbender.com](https://demo.voidbender.com)**: the full network (4 organisations, 3 Raft orderers) running on AWS Mumbai.
 
+**Demo video (3 min):** [watch on Google Drive](https://drive.google.com/file/d/1ouXvUfLOGtoDcYXRXCwfRCILPsuGChzy/view?usp=sharing)
+
 1. Click **Start a workspace**. It seeds in about 25 seconds; every step is a real committed transaction.
 2. Open **Demo mode** and click **Set up all three**.
 3. On each card, click **Open as BankB** and make the claim below. Each form opens with a suggested amount: select it and type over it.
